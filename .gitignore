@@ -1,0 +1,21 @@
+# 本机开发文件、发布包及游戏插件
+/modules/
+/games/
+/runtime/
+/tmp*/
+/tools/Launcher.cs
+/tools/build_plugins.py
+/tools/save_probe.py
+/可行性评估.md
+*.exe
+*.zip
+*.spec
+*.key
+*.sav
+*.lsv
+.env
+.venv/
+__pycache__/
+*.py[cod]
+/build/
+/dist/

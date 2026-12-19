@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>行迹 · 实时攻略</title>
+<style>/* guide.css */</style>
+</head>
+<body>
+<header><div class="top wrap">
+  <div class="brand"><canvas data-art="pad"></canvas>行迹</div>
+  <select id="game" aria-label="已安装的游戏" hidden></select>
+  <button id="packs" aria-haspopup="dialog" aria-controls="packages">插件中心</button>
+  <label class="search"><i aria-hidden="true"></i><input type="search" id="query" placeholder="搜索任务、人物、地点或奖励" aria-label="搜索全部攻略"><kbd> / </kbd></label>
+  <span id="status" role="status" title="每两秒检查存档变化">正在连接</span>
+  <button id="settings">AI 设置</button>
+  <button id="mini" hidden>悬浮窗</button>
+  <button id="pin" aria-pressed="false" title="窗口置顶">置顶</button>
+</div></header>
+<main class="wrap">
+  <p id="notice" role="alert" hidden></p>
+  <div class="hero">
+    <canvas id="land" width="600" height="104" aria-hidden="true"></canvas>
+    <div class="heroText"><div id="chapter">正在读取存档</div><h1 id="place">行迹</h1><div id="stats"></div></div>
+  </div>
+  <div class="savebar" id="saveTools" hidden>
+    <img id="thumb" alt="存档画面" hidden><span id="source"></span>
+    <button id="autoSave" title="自动匹配当前 Steam 用户的最新存档">自动读档</button>
+    <button id="changeSave" aria-expanded="false">切换存档</button>
+  </div>
+  <div id="slotTools" class="savebar" hidden>
+    <select id="slots" aria-label="存档槽位"><option value="">跟随最新存档</option></select>
+    <button id="browse">选择文件</button><button id="refresh" title="重新读取存档" aria-label="刷新">↻</button>
+  </div>
+  <section id="empty" hidden></section>
+  <nav id="nav" hidden aria-label="攻略分类">
+    <button data-page="home"><canvas data-art="compass"></canvas>当前攻略</button>
+    <button data-page="tasks"><canvas data-art="scroll"></canvas>任务簿</button>
+    <button data-page="chests"><canvas data-art="chest"></canvas>宝箱图鉴</button>
+    <button data-page="relics"><canvas data-art="gem"></canvas>八仙奇珍</button>
+    <button data-page="people">人物</button>
+    <button data-page="history" id="history">存档变化</button>
+  </nav>
+  <div id="filters" hidden>
+    <select id="area" aria-label="地区"></select><select id="kind" aria-label="任务类型"></select>
+    <select id="state" aria-label="进度"></select><button id="reset">清空筛选</button><span id="total"></span>
+  </div>
+  <div id="modes" hidden>
+    <button data-mode="balanced">推荐路线</button><button data-mode="collect">全收集</button>
+    <button data-mode="ending">完美结局</button><button data-mode="story">主线优先</button>
+  </div>
+  <div id="modeSummary" role="status" hidden></div>
+  <div id="content"></div>
+</main>
+<div id="floating" hidden></div>
+<dialog id="config">
+  <div class="sheetTop">AI 设置<button class="dismiss" aria-label="关闭设置">×</button></div>
+  <form id="keyForm">
+    <label for="secret">DeepSeek API Key</label>
+    <input type="password" id="secret" autocomplete="off" placeholder="粘贴 API Key" maxlength="512">
+    <p>密钥由当前 Windows 账户加密保存。提问时会把问题、进度摘要和相关攻略发送给 DeepSeek，按你的账户用量计费。</p>
+    <label><input id="autoAI" type="checkbox" checked> 路线变化时自动解读下一步</label>
+    <p id="aiStatus" role="status"></p>
+    <div class="titleBar"><button type="button" id="clearKey">删除密钥</button><button class="primary">保存</button></div>
+  </form>
+</dialog>
+<dialog id="packages" aria-labelledby="pluginTitle">
+  <div class="sheetTop"><h2 id="pluginTitle">插件中心</h2><button class="dismiss" aria-label="关闭插件中心">×</button></div>
+  <div class="library">
+    <div class="titleBar">
+      <strong id="pluginCount"></strong>
+      <button class="primary" id="checkUpdates">检查更新</button>
+    </div>
+    <p class="pluginSource">发布者 <strong>shouerlind</strong><span id="repository"></span></p>
+    <p class="pluginDisclosure">游戏插件包含可执行代码，安装后会在本机运行。</p>
+    <p id="modNote" role="status"></p>
+    <div id="choices"></div>
+  </div>
+</dialog>
+<dialog id="sheet"><div class="sheetTop"><span id="breadcrumb"></span><button id="close" aria-label="关闭详情">×</button></div><article id="detail"></article></dialog>
+<script>/* pixel.js */</script>
+<script>/* guide.js */</script>
+<script>/* journey.js */</script>
+</body>
+</html>
