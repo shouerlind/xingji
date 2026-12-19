@@ -11,13 +11,14 @@
   <div class="brand"><canvas data-art="pad"></canvas>行迹</div>
   <select id="game" aria-label="已安装的游戏" hidden></select>
   <button id="packs" aria-haspopup="dialog" aria-controls="packages">插件中心</button>
-  <label class="search"><i aria-hidden="true"></i><input type="search" id="query" placeholder="搜索任务、人物、地点或奖励" aria-label="搜索全部攻略"><kbd> / </kbd></label>
+  <label class="search"><i aria-hidden="true"></i><input type="search" id="query" placeholder="搜索任务、人物、地点或奖励" aria-label="搜索全部攻略" autocomplete="off" spellcheck="false" enterkeyhint="search"><kbd> / </kbd></label>
   <span id="status" role="status" title="每两秒检查存档变化">正在连接</span>
   <button id="settings">AI 设置</button>
   <button id="mini" hidden>悬浮窗</button>
   <button id="pin" aria-pressed="false" title="窗口置顶">置顶</button>
 </div></header>
 <main class="wrap">
+  <p id="storageWarning" role="alert" hidden></p>
   <p id="notice" role="alert" hidden></p>
   <div class="hero">
     <canvas id="land" width="600" height="104" aria-hidden="true"></canvas>
@@ -73,6 +74,7 @@
     </div>
     <p class="pluginSource">发布者 <strong>shouerlind</strong><span id="repository"></span></p>
     <p class="pluginDisclosure">游戏插件包含可执行代码，安装后会在本机运行。</p>
+    <p id="pluginStorageWarning" role="alert" hidden></p>
     <p id="modNote" role="status"></p>
     <div id="choices"></div>
   </div>

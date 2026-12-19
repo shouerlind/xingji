@@ -19,7 +19,8 @@ header{background:#10131ef5;border-bottom:1px solid var(--line)}
 #game{font-weight:600;font-size:15px;background:transparent;border:0;padding-left:0}
 .top .search{background:#1b1e2f;border:1px solid #34384b;border-radius:8px;width:min(33vw,400px);padding:0 11px;height:38px;margin:auto}
 .search:focus-within{border-color:var(--lilac)}
-.search input{width:100%;background:none;border:0;outline:0;font-size:13px}
+.search input{width:100%;height:100%;background:none;border:0;outline:0;font-size:13px;caret-color:var(--ink);user-select:text}
+#storageWarning,#pluginStorageWarning{color:var(--gold);background:#302626;padding:10px 14px;border-radius:8px}
 .search i{width:13px;height:13px;border:2px solid #9b9fba;border-radius:100%;position:relative;flex:none}
 .search i:after{content:'';position:absolute;width:6px;height:2px;background:#9b9fba;right:-5px;bottom:-3px;transform:rotate(45deg)}
 kbd{color:#b6bdd4;font:13px monospace;padding:1px 6px;border:1px solid #40465e;border-radius:4px}

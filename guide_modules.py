@@ -87,6 +87,25 @@ def _filename(game):
     return f"{game['id']}-{game['version']}.zip"
 
 
+def _move_plugin_file(source, target):
+    # Windows 的实时扫描和并发读取可能短暂占用刚写入的插件文件。
+    for delay in (0.06, 0.15, 0.35):
+        try:
+            source.rename(target)
+            return
+        except PermissionError:
+            time.sleep(delay)
+    source.rename(target)
+
+
+def _file_error(error):
+    if getattr(error, 'winerror', None) in (32, 33):
+        return '插件文件正在使用中，请关闭其他行迹窗口后重试。'
+    if isinstance(error, PermissionError):
+        return preferences.WRITE_HINT
+    return '无法读写插件文件，请检查本地存储后重试。'
+
+
 def _check(content, game):
     if len(content)!=game['size'] or hashlib.sha256(content).hexdigest()!=game['sha256']:
         raise ValueError('游戏插件校验失败，请重新下载安装。')
@@ -121,7 +140,6 @@ def _load(path,game):
 class Plugins:
     def __init__(self):
         self.root=preferences.ROOT/'plugins'
-        self.root.mkdir(parents=True,exist_ok=True)
         self.installed={}
         self._catalog_lock = Lock()
         self._refresh_lock = Lock()
@@ -129,7 +147,11 @@ class Plugins:
         self.available = {}
         self.active=None
         self.adapter=None
-        for info in self.root.glob('*.json'):
+        try:
+            records = list(self.root.glob('*.json'))
+        except OSError:
+            records = []
+        for info in records:
             try:
                 game=_verify(json.loads(info.read_bytes()))[info.stem]
                 if self._path(game).is_file():
@@ -176,9 +198,12 @@ class Plugins:
             games = _verify(catalog)
             with self._catalog_lock:
                 self.catalog, self.available = catalog, games
-            preferences.save('plugin-catalog.json', catalog)
+            try:
+                preferences.save('plugin-catalog.json', catalog)
+            except OSError as error:
+                return self.listing(_file_error(error))
             return self.listing()
-        except (ValueError, OSError) as error:
+        except ValueError as error:
             extra = ' 正在显示本地目录。' if self.available else ' 可以稍后重试。'
             return self.listing(str(error) + extra)
         finally:
@@ -196,11 +221,21 @@ class Plugins:
         if key!=self.active:
             self._release()
             game=self.installed[key]
-            self.adapter=_load(self._path(game),game)
+            try:
+                self.adapter=_load(self._path(game),game)
+            except OSError:
+                raise ValueError('无法读取插件，请检查插件文件或重新安装。') from None
             self.active=key
         return self.adapter
 
-    def install(self,key):
+    def install(self, key):
+        try:
+            self.root.mkdir(parents=True, exist_ok=True)
+            self._install(key)
+        except OSError as error:
+            raise ValueError(_file_error(error)) from None
+
+    def _install(self,key):
         with self._catalog_lock:
             game = self.available.get(key)
             catalog = self.catalog
@@ -238,11 +273,29 @@ class Plugins:
         if old and self._path(old)!=path:
             self._path(old).unlink(missing_ok=True)
 
-    def remove(self,key):
-        if key not in self.installed:
+    def remove(self, key):
+        game = self.installed.get(key)
+        if not game:
             return
-        if self.active==key:
+        info = self.root / f'{key}.json'
+        archive = self._path(game)
+        try:
+            # 先在同一磁盘暂存，两者均移出安装目录后才切换内存状态。
+            with tempfile.TemporaryDirectory(dir=self.root, ignore_cleanup_errors=True) as tmp:
+                if info.is_dir() or archive.is_dir():
+                    raise OSError('插件文件类型异常。')
+                backup = Path(tmp) / info.name
+                if info.exists():
+                    _move_plugin_file(info, backup)
+                try:
+                    if archive.exists():
+                        _move_plugin_file(archive, Path(tmp) / archive.name)
+                except OSError:
+                    if backup.exists():
+                        _move_plugin_file(backup, info)
+                    raise
+        except OSError as error:
+            raise ValueError(_file_error(error)) from None
+        if self.active == key:
             self._release()
-        (self.root/f'{key}.json').unlink(missing_ok=True)
-        game=self.installed.pop(key)
-        self._path(game).unlink(missing_ok=True)
+        del self.installed[key]

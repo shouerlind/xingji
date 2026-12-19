@@ -12,6 +12,19 @@ ROOT = Path(os.getenv('LOCALAPPDATA', Path.home())) / 'Xingji'
 if getattr(sys, 'frozen', False):
     ROOT = ROOT / 'Release'
 MODES = {'balanced': '推荐路线', 'collect': '全收集', 'ending': '完美结局', 'story': '主线优先'}
+WRITE_HINT = '当前窗口无法写入插件或设置。请将行迹压缩包完整解压到「下载」文件夹，再打开新目录里的行迹.exe。'
+
+
+def storage_warning():
+    # Windows 受限启动时，目录可读且 ACL 正常，实际创建文件仍会被拒绝。
+    try:
+        for folder in (ROOT, ROOT / 'plugins'):
+            folder.mkdir(parents=True, exist_ok=True)
+            with NamedTemporaryFile(dir=folder):
+                pass
+    except OSError:
+        return WRITE_HINT
+    return ''
 
 
 def save(name, data):

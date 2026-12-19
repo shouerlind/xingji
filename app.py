@@ -103,6 +103,7 @@ class Guide:
         self._lock = Lock()
         self._mode_lock = Lock()
         self._advisor = advisor.Advisor()
+        self._storage_warning = preferences.storage_warning()
         self._plugins = guide_modules.Plugins()
         self._chosen = preferences.read("game.json", "")
         self._window_state = None
@@ -119,6 +120,7 @@ class Guide:
 
     def _state(self, key):
         return {'game': key, 'games': list(self._plugins.installed.values()), 'mode': self._mode,
+                'storageWarning': self._storage_warning,
                 'catalog': self._plugins.listing(),
                 'ai': bool(preferences.read('deepseek.json')), 'auto': preferences.read('auto.json', True)}
 
@@ -151,8 +153,13 @@ class Guide:
 
     def _remember(self, key):
         if key != self._chosen:
-            preferences.save('game.json', key)
             self._chosen = key
+            try:
+                preferences.save('game.json', key)
+            except OSError:
+                # 插件操作已完成，保存上次选择失败时仍可在本次运行使用。
+                if not self._storage_warning:
+                    self._storage_warning = '本次选择已生效，但无法保存上次使用的游戏。'
 
     def ask(self, question, revision, mode):
         question=question.strip()

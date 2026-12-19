@@ -245,6 +245,10 @@ function selectGame(id) {
 }
 function applyStartup(state, preferred=state.game) {
   profile=state;
+  for(const id of ['storageWarning','pluginStorageWarning']) {
+    $(id).textContent=state.storageWarning||'';
+    $(id).hidden=!state.storageWarning;
+  }
   if(state.catalog) {
     remoteGames=state.catalog.games;
     $('repository').textContent=' · '+state.catalog.source;

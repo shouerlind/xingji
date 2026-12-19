@@ -271,6 +271,35 @@ function navigate(target,filters={}) {
   renderPage();
   window.scrollTo(0,0);
 }
+function bindSearch() {
+  const query=$('query');
+  let composing=false;
+  function search() {
+    if(query.value.trim()) {
+      if(page==='search') renderPage();
+      else navigate('search');
+    } else if(page==='search') {
+      // 只退出结果页，保留光标和用户正在编辑的空格。
+      page='home';
+      renderPage();
+    }
+  }
+  query.addEventListener('compositionstart',()=>{composing=true;});
+  query.addEventListener('compositionend',()=>{
+    composing=false;
+    search();
+  });
+  query.addEventListener('input',event=>{
+    if(!composing && !event.isComposing) search();
+  });
+  document.addEventListener('keydown',event=>{
+    if(event.key!=='/' || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
+    if(query.disabled || document.querySelector('dialog[open]') || document.body.classList.contains('compact')) return;
+    if(event.target.isContentEditable || event.target.matches('input, textarea, select')) return;
+    event.preventDefault();
+    query.focus();
+  });
+}
 function renderPage() {
   syncMode();
   const content=$('content');
@@ -390,20 +419,10 @@ window.addEventListener('pywebviewready',()=>{
   };
   for(const btn of navButtons) btn.onclick=()=>navigate(btn.dataset.page);
   for(const name of ['kind','state','area']) $(name).onchange=renderPage;
-  $('query').oninput=()=>{
-    if(!$('query').value.trim()) navigate('home');
-    else if(page!=='search') navigate('search');
-    else renderPage();
-  };
+  bindSearch();
   $('reset').onclick=()=>navigate(page==='search'?'home':page);
   $('close').onclick=()=>$('sheet').close();
   $('sheet').onclose=()=>{openKey=null;trail.length=0;};
   $('sheet').onclick=event=>{if(event.target===$('sheet')) $('sheet').close();};
-  document.addEventListener('keydown',e=>{
-    if(e.key==='/' && !e.ctrlKey && !document.querySelector('dialog[open]') && document.activeElement!==$('query')) {
-      e.preventDefault();
-      $('query').focus();
-    }
-  });
   startJourney();
 });
