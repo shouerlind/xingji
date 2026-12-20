@@ -208,6 +208,9 @@ article footer{margin-top:20px;padding-top:12px;border-top:1px solid var(--line)
 #step .link{margin-left:auto;padding:0 2px}
 #step h2{font-size:19px;line-height:1.45;margin:6px 0}
 #step p{font-size:14px;line-height:1.65}
+#step details{margin-top:8px;font-size:13px}
+#step summary{color:var(--mint);cursor:pointer}
+#step details p{padding-top:6px}
 #step .directions{margin-top:10px;padding:7px 10px;font-size:13px;color:#cfe9e5}
 #warnings .warning{margin-top:9px;padding:9px 12px}
 #warnings p{font-size:13px;color:inherit;line-height:1.6}

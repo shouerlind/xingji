@@ -4,8 +4,41 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import advisor
 import app
 import preferences
+
+
+class GuideContextTest(unittest.TestCase):
+    def setUp(self):
+        self.scene = '湖中岛'
+        chests = [
+            {'id': 9, 'area': '山谷', 'title': '兵器架', 'route': '石塔旁。'},
+            {'id': 8, 'area': '山谷', 'title': '东塔旁', 'route': '山谷外的石塔。'},
+            {'id': 1, 'area': self.scene, 'title': '码头', 'done': True},
+            {'id': 2, 'area': self.scene, 'title': '擂台左侧', 'route': '找红毯和大鼓。',
+             'done': False, 'alternate': '从木阶下方看左侧围栏。'},
+            {'id': 3, 'area': self.scene, 'title': '擂台右侧', 'done': False},
+        ]
+        self.progress = {'location': self.scene, 'journal': {'chests': chests}}
+        self.plan = {'actions': [{'key': 'chests/2', 'area': self.scene, 'title': '取菜谱'}]}
+
+    def test_landmark_follow_up_keeps_the_active_chest_and_previous_reference(self):
+        history = [{'question': '我找不到两座塔', 'answer': '塔中间有兵器架。'}]
+        for question in ('我找不到两座塔', '你说的塔是什么样子的'):
+            info = advisor.context(self.progress, 'collect', self.plan, question, history)['关联资料']
+            self.assertEqual(info[0]['title'], '擂台左侧')
+            self.assertIn('木阶', info[0]['alternate'])
+            self.assertTrue(any(row.get('done') is True for row in info))
+            self.assertEqual({row['area'] for row in info}, {self.scene})
+
+    def test_explicit_change_of_area_overrides_route(self):
+        info = advisor.context(self.progress, 'collect', self.plan, '山谷的兵器架在哪里？')['关联资料']
+        self.assertEqual(info[0]['area'], '山谷')
+        self.assertEqual(info[0]['title'], '兵器架')
+        turns = [{'question': '山谷的兵器架在哪里？', 'answer': '在石塔旁。'}]
+        follow_up = advisor.context(self.progress, 'collect', self.plan, '石塔什么样？', turns)
+        self.assertEqual(follow_up['关联资料'][0]['title'], '兵器架')
 
 
 class AiSettingsTest(unittest.TestCase):

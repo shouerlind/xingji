@@ -39,6 +39,11 @@ function showRoute() {
     }
     step.append(head,part('h2',state.step.title),part('p',state.step.text));
     if(state.person?.route) step.append(part('p',state.person.title+' · '+state.person.route,'directions'));
+    if(state.alternate) {
+      const help=part('details','');
+      help.append(part('summary','找不到？换个参照物'),part('p',state.alternate));
+      step.append(help);
+    }
   } else if(state.tips?.length) {
     step.append(part('h2','下一步'),part('p',state.tips[0]));
   } else {
@@ -99,11 +104,11 @@ async function ask(question) {
     const answer=await api.ask(question,state.revision,state.mode,historyTurns,state.game);
     if(ticket!==generation) return;
     $('feedback').textContent='';
+    historyTurns.push({question:question || '解读这一步',answer});
+    historyTurns=historyTurns.slice(-4);
+    $('forget').hidden=false;
     if(question) {
-      historyTurns.push({question,answer});
-      historyTurns=historyTurns.slice(-4);
       $('conversation').append(part('p',question,'question'),part('p',answer,'response'));
-      $('forget').hidden=false;
     } else {
       $('explanation').hidden=false;
       $('explanation').textContent=answer;

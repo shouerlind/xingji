@@ -120,7 +120,8 @@ function publishGuide() {
     mode:profile.mode, modes:modeNames, ai:profile.ai, auto:profile.auto, aiRevision:profile.aiRevision,
     revision, location:view?.location, slot:view?.name, book:!!rows.length, canRead,
     notice:$('notice').textContent, status:$('status').textContent,
-    source:$('source').textContent, step, person, risks:plan?.risks||[], dlc:plan?.dlc,
+    source:$('source').textContent, step, person, alternate:step && rowByKey(step.key)?.alternate,
+    risks:plan?.risks||[], dlc:plan?.dlc,
     goal:plan?.goal, tips:view?.tips||[], warning:step?.warning
   };
   return api.update_companion(state);

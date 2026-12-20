@@ -52,7 +52,7 @@ function decorate(row,group) {
   const state = group==='chests' ? (row.done==null?'':row.done?'已开启':'未开启') : row.status;
   const regions=[row.area,...(row.steps||[]).map(step=>step.area),row.scene].filter(Boolean)
     .flatMap(place=>place.split('、')).filter(Boolean);
-  const search=[row.title,row.kind,...regions,row.current,row.route,row.reward,row.condition,row.warning,row.material,
+  const search=[row.title,row.kind,...regions,row.current,row.route,row.alternate,row.reward,row.condition,row.warning,row.material,
     ...(row.steps||[]).map(step=>step.text)].join(' ').toLowerCase();
   return {...row, regions, group, state:state||'', key:group+'/'+row.id, search};
 }
@@ -233,6 +233,7 @@ function detail(row,refresh=false) {
   } else {
     section(row.group==='people'?'出现条件':row.group==='relics'?'收集与交付':'前置条件',row.condition);
     section(row.group==='relics'?'获取路线':'位置与走法',row.route);
+    section('换个参照物',row.alternate);
     if(row.group==='relics') personLinks(body,row.condition,'雾岛');
     if(row.group==='chests') {
       section('奖励',row.reward);
