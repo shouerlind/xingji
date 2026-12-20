@@ -1,6 +1,7 @@
 """行迹 · 本机存档攻略。"""
 from __future__ import annotations
 
+import json
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -8,6 +9,7 @@ from pathlib import Path
 from threading import Lock
 
 import advisor
+import ai_client
 import guide_modules
 import preferences
 import save_finder
@@ -103,10 +105,16 @@ class Guide:
         self._lock = Lock()
         self._mode_lock = Lock()
         self._advisor = advisor.Advisor()
+        self._ai_lock = Lock()
+        self._ai_revision = 0
         self._storage_warning = preferences.storage_warning()
         self._plugins = guide_modules.Plugins()
         self._chosen = preferences.read("game.json", "")
-        self._window_state = None
+        self._main = None
+        self._companion = None
+        self._companion_state = {}
+        self._book = {}
+        self._book_key = ''
         self._mode = preferences.read('mode.json', 'balanced')
         if self._mode not in preferences.MODES:
             self._mode = 'balanced'
@@ -121,22 +129,55 @@ class Guide:
     def _state(self, key):
         return {'game': key, 'games': list(self._plugins.installed.values()), 'mode': self._mode,
                 'storageWarning': self._storage_warning,
-                'catalog': self._plugins.listing(),
-                'ai': bool(preferences.read('deepseek.json')), 'auto': preferences.read('auto.json', True)}
+                'catalog': self._plugins.listing(), **self.ai_state()}
 
-    def configure_ai(self, key, auto):
-        if key is not None:
-            preferences.store_key(key)
-            self._advisor = advisor.Advisor()
-        preferences.save('auto.json', bool(auto))
-        return bool(preferences.read('deepseek.json'))
+    def ai_state(self):
+        saved = preferences.read_ai()
+        return {'ai': bool(saved), 'auto': bool(saved.get('auto')),
+                'aiService': saved.get('service', ai_client.DEEPSEEK), 'aiDefault': ai_client.DEEPSEEK,
+                'aiHasKey': bool(saved.get('secret')), 'aiRevision': self._ai_revision}
+
+    def ai_models(self, key, settings):
+        return ai_client.models(key, settings)
+
+    def test_ai(self, key=None, settings=None):
+        return advisor.test_connection(key, settings)
+
+    def configure_ai(self, key, auto, settings=None):
+        with self._ai_lock:
+            previous = self.ai_state()
+            if key == '' and settings is None:
+                service, secret = None, ''
+            else:
+                service, secret = ai_client.connection(key, settings)
+            preferences.save_ai(service, secret, auto)
+            if previous['aiService'] != service or key is not None:
+                self._advisor = advisor.Advisor()
+                self._ai_revision += 1
+            return service is not None
 
     def modules(self):
         return self._plugins.list_remote()
 
+    def encyclopedia(self, key):
+        with self._lock:
+            self._previous.clear()
+            self._book = {}
+            self._book_key = ''
+            adapter = self._plugins.use(key)
+            self._remember(key)
+            can_read = all(callable(getattr(adapter, name, None)) for name in ('discover', 'parse'))
+            load = getattr(adapter, 'encyclopedia', None)
+            if callable(load):
+                self._book = load()
+            self._book_key = key
+            return {'journal': self._book, 'canRead': can_read}
+
     def install_game(self, key):
         with self._lock:
             self._plugins.install(key)
+            self._book_key = ''
+            self._book = {}
             self._previous.clear()
             self._remember(key)
             return self._state(key)
@@ -144,6 +185,9 @@ class Guide:
     def uninstall_game(self, key):
         with self._lock:
             self._plugins.remove(key)
+            if self._book_key == key:
+                self._book_key = ''
+                self._book = {}
             self._previous.pop(key, None)
             self._custom.pop(key, None)
             self._selection.pop(key, None)
@@ -161,18 +205,24 @@ class Guide:
                 if not self._storage_warning:
                     self._storage_warning = '本次选择已生效，但无法保存上次使用的游戏。'
 
-    def ask(self, question, revision, mode):
+    def ask(self, question, revision, mode, history=None, game=None):
         question=question.strip()
         if len(question)>300:
             raise ValueError('请将问题控制在 300 字以内。')
         with self._lock:
             key = self._plugins.active
             saved = self._previous.get(key)
-            if not saved or mode not in saved.progress.get('plans', {}) or revision != saved.token(key):
+            if not key or (game and game != key) or mode not in preferences.MODES:
+                raise ValueError('游戏或路线已更换，请重新提问。')
+            if revision and (not saved or revision != saved.token(key)):
                 raise ValueError('进度已更新，请按最新路线重试。')
-            progress=saved.progress
-            plan=progress['plans'][mode]
-        return self._advisor.answer(progress, mode, plan, question)
+            if not revision and not (question and self._book_key == key and self._book):
+                raise ValueError('请先加载游戏百科或存档。')
+            progress = dict(saved.progress) if revision else {'game_name': self._plugins.installed[key]['name']}
+            if key == self._book_key:
+                progress['encyclopedia'] = self._book
+            plan = progress.get('plans', {}).get(mode, {})
+        return self._advisor.answer(progress, mode, plan, question, history)
 
     def mode(self, mode):
         if mode not in preferences.MODES:
@@ -182,21 +232,52 @@ class Guide:
             preferences.save('mode.json', mode)
         return mode
 
-    def compact(self, enabled):
+    def show_companion(self):
         import webview
-        window=webview.windows[0]
-        if enabled and not self._window_state:
-            self._window_state=(window.width,window.height,window.x,window.y,window.on_top)
-            window.restore()
-            window.resize(398,332)
-            window.on_top=True
-        elif not enabled and self._window_state:
-            width,height,x,y,top=self._window_state
-            window.resize(width,height)
-            window.move(x,y)
-            window.on_top=top
-            self._window_state=None
-        return bool(self._window_state)
+        if self._companion:
+            self._companion.restore()
+            self._companion.show()
+            return
+        window = webview.create_window('行迹 · 随玩向导', html=page_html('companion'), js_api=self,
+                                       width=416, height=556, min_size=(344, 320), on_top=True,
+                                       text_select=True, background_color='#0d111c')
+        self._companion = window
+
+        def closed():
+            if self._companion is window:
+                self._companion = None
+                main = self._main
+                if main and not main.events.closing.is_set():
+                    main.run_js('companionClosed()')
+
+        # closing 在窗口线程同步执行，等窗口退出后再通知百科，避免阻塞下一次切换。
+        window.events.closed += closed
+
+    def _close_windows(self):
+        self._main = None
+        window = self._companion
+        if window and not window.events.closing.is_set() and not window.events.closed.is_set():
+            window.destroy()
+
+    def update_companion(self, state):
+        if state == self._companion_state:
+            return
+        self._companion_state = state
+        window = self._companion
+        if window and window.events.loaded.is_set() and not window.events.closing.is_set():
+            window.run_js('apply(' + json.dumps(state) + ')')
+
+    def companion_state(self):
+        return self._companion_state
+
+    def companion_action(self, action, value=''):
+        if action not in ('settings', 'book', 'mode', 'save') or not self._main:
+            return
+        if action != 'mode':
+            self._main.restore()
+            self._main.show()
+        args = json.dumps([action, value])
+        self._main.run_js(f'companionAction(...{args})')
 
     def _saves(self, key):
         adapter = self._plugins.use(key)
@@ -311,10 +392,11 @@ class Guide:
         return webview.windows[0].on_top
 
 
-def page_html():
+def page_html(page='guide'):
     root = Path(__file__).parent
-    html = (root / 'guide.html').read_text(encoding='utf-8')
-    for asset in ('guide.css', 'pixel.js', 'guide.js', 'journey.js'):
+    html = (root / (page + '.html')).read_text(encoding='utf-8')
+    scripts = ('pixel.js', 'guide.js', 'journey.js') if page == 'guide' else ('companion.js',)
+    for asset in ('guide.css', *scripts):
         html = html.replace('/* ' + asset + ' */', (root / asset).read_text(encoding='utf-8'))
     return html
 
@@ -322,9 +404,12 @@ def page_html():
 def main():
     import webview
     html = page_html()
-    webview.create_window('行迹 · 实时攻略', html=html, js_api=Guide(),
-                          width=1190, height=830, min_size=(360, 235),
-                          text_select=True, background_color='#0d111c')
+    guide = Guide()
+    window = webview.create_window('行迹 · 实时攻略', html=html, js_api=guide,
+                                   width=1190, height=830, min_size=(360, 235),
+                                   text_select=True, background_color='#0d111c')
+    guide._main = window
+    window.events.closed += guide._close_windows
     webview.start(gui='edgechromium')
 
 

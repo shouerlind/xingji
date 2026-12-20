@@ -1,7 +1,7 @@
 'use strict';
-let profile={mode:'balanced',ai:false,auto:true,games:[]};
-let compact=false, requested='', reply='', pending=false, requestNo=0, autoTimer;
-let draft='', lastQuestion='', loadingModules=false, changingPlugin=false;
+let profile={mode:'balanced',ai:false,auto:false,games:[]};
+let companionOpen=false, verified=false, configuring=false;
+let loadingModules=false, changingPlugin=false;
 let remoteGames=[], checkedPlugins=false;
 let confirming='', pluginRequest=0, modeWrite=Promise.resolve();
 const modes=document.querySelectorAll('[data-mode]');
@@ -42,7 +42,7 @@ function extraDetail(row,body) {
     }
   }
 }
-function currentStep(step,mini=false) {
+function currentStep(step) {
   const card=el('section','','feature');
   const head=el('div','','rowHead');
   head.append(icon('flag'),'下一步',el('span',step.area||view.location,'tag'));
@@ -53,15 +53,13 @@ function currentStep(step,mini=false) {
     const person=people[0];
     const hint=el('div','','directions');
     hint.append(el('strong',person.title+' · '+person.area+'　'),person.route);
-    if(!mini) hint.append(action('人物详情 ›',()=>detail(person)));
+    hint.append(action('人物详情 ›',()=>detail(person)));
     card.append(hint);
   }
-  if(!mini) {
-    const footer=el('div','','featureFooter');
-    footer.append(el('small',step.reason,'muted'));
-    if(row) footer.append(action('查看详情  →',()=>detail(row),'primary'));
-    card.append(footer);
-  }
+  const footer=el('div','','featureFooter');
+  footer.append(el('small',step.reason,'muted'));
+  if(row) footer.append(action('查看详情  →',()=>detail(row),'primary'));
+  card.append(footer);
   return card;
 }
 function planHome() {
@@ -88,7 +86,7 @@ function planHome() {
     section.append(el('p',dlc.text),el('p',dlc.timing,'timing'));
     right.append(section);
   }
-  right.append(aiPanel());
+  right.append(action('在悬浮窗中提问',showCompanion,'primary'));
   const next=panel('接下来','compass');
   for(const [i,upcoming] of later.entries()) {
     const row=rowByKey(upcoming.key);
@@ -103,7 +101,7 @@ function planHome() {
   const local=rows.filter(r=>r.group==='chests' && r.area===view.location);
   if(local.length) {
     const boxes=panel(view.location+' · 宝箱','chest','查看位置',()=>navigate('chests',{area:view.location}));
-    const known=local.filter(b=>b.done!==null);
+    const known=local.filter(b=>b.done!=null);
     if(known.length) boxes.append(meter(known.filter(b=>b.done).length,known.length,'已开启'));
     for(const box of local.filter(b=>b.done===false)) boxes.append(action(box.title,()=>detail(box),'key'));
     right.append(boxes);
@@ -111,126 +109,177 @@ function planHome() {
   grid.append(left,right);
   return grid;
 }
-function showMini() {
-  const area=$('floating');
-  area.hidden=!compact;
-  if(!compact) return;
+function publishGuide() {
   const plan=activePlan();
-  const head=el('div','','titleBar');
-  head.append(el('strong',view?.location||'行迹'),el('small',$('status').textContent,'muted'),action('展开 ↗',toggleMini));
-  area.replaceChildren(head);
-  const first=plan?.actions[0];
-  if(first) area.append(currentStep(first,true));
-  else if(view) area.append(el('p',view.tips?.[0]||Object.entries(view.facts||{}).map(([k,v])=>k+' · '+v).join('　')));
-  const alert=$('notice').textContent||first?.warning||plan?.risks[0]?.text;
-  if(alert) area.append(el('div',alert,'warning'));
-  if(reply && !lastQuestion) area.append(el('p',reply,'miniAI'));
+  const step=plan?.actions?.[0];
+  const person=step && peopleIn(step.title+' '+step.text,step.area)[0];
+  const modeNames=Array.from(modes).filter(btn=>view?.plans?.[btn.dataset.mode])
+    .map(btn=>({id:btn.dataset.mode,name:btn.textContent}));
+  const state={
+    game, name:profile.games.find(item=>item.id===game)?.name||'',
+    mode:profile.mode, modes:modeNames, ai:profile.ai, auto:profile.auto, aiRevision:profile.aiRevision,
+    revision, location:view?.location, slot:view?.name, book:!!rows.length, canRead,
+    notice:$('notice').textContent, status:$('status').textContent,
+    source:$('source').textContent, step, person, risks:plan?.risks||[], dlc:plan?.dlc,
+    goal:plan?.goal, tips:view?.tips||[], warning:step?.warning
+  };
+  return api.update_companion(state);
 }
-async function toggleMini() {
+function companionClosed() {
+  companionOpen=false;
+  $('mini').textContent='打开悬浮窗';
+}
+async function showCompanion() {
+  $('mini').disabled=true;
   try {
-    compact=await api.compact(!compact);
-    document.body.classList.toggle('compact',compact);
-    showMini();
-    window.scrollTo(0,0);
-  } catch(err) {message(err.message);}
+    if(canRead && !following) switchSave();
+    await publishGuide();
+    await api.show_companion();
+    companionOpen=true;
+    $('mini').textContent='查看悬浮窗';
+  } catch(error) {message(error.message);}
+  finally {$('mini').disabled=false;}
+}
+function companionAction(actionName,value) {
+  if(actionName==='settings') openSettings();
+  if(actionName==='save') {
+    if(canRead && !following) switchSave();
+    $('slotTools').hidden=false;
+    $('changeSave').setAttribute('aria-expanded','true');
+  }
+  if(actionName==='book') {
+    const item=rowByKey(value);
+    if(item) detail(item);
+    else if(!$('query').disabled) $('query').focus();
+  }
+  if(actionName==='mode') {
+    const button=Array.from(modes).find(btn=>btn.dataset.mode===value);
+    if(button) button.click();
+  }
 }
 function syncMode() {
-  $('modes').hidden=!activePlan()||page!=='home';
-  $('mini').hidden=!view;
+  $('modes').hidden=!activePlan()||page!=='route';
   const summary=$('modeSummary');
   summary.hidden=$('modes').hidden;
   if(!summary.hidden) {
-    const selectedMode=[...modes].find(btn=>btn.dataset.mode===profile.mode);
+    const selectedMode=Array.from(modes).find(btn=>btn.dataset.mode===profile.mode);
     summary.replaceChildren(el('strong',selectedMode.textContent+' · '),activePlan().goal);
   }
   for(const btn of modes) btn.setAttribute('aria-pressed',btn.dataset.mode===profile.mode);
-  showMini();
 }
-function aiPanel() {
-  const node=panel('AI 向导','gem',profile.ai?'设置':'填入 API Key',openSettings);
-  node.id='adviser';
-  if(lastQuestion) node.append(el('small',lastQuestion,'muted'));
-  if(reply||pending) node.append(el('p',pending?'正在结合存档分析…':reply,'answer'));
-  const ask=el('form','','ask');
-  const input=el('input');
-  input.placeholder='现在能晋升吗？道微在哪？';
-  input.maxLength=300;
-  input.value=draft;
-  input.setAttribute('aria-label','向 AI 提问');
-  input.oninput=()=>{draft=input.value;};
-  const send=el('button','提问','primary');
-  send.disabled=pending&&!!lastQuestion;
-  ask.append(input,send);
-  ask.onsubmit=event=>{
-    event.preventDefault();
-    if(!profile.ai) return openSettings();
-    const question=input.value.trim();
-    if(question) {draft='';askAI(question);}
-    else input.focus();
-  };
-  node.append(ask);
-  if(profile.ai && !pending && !reply) node.append(action('解读这一步',()=>askAI('')));
-  return node;
+function aiStatus(text,kind='') {
+  $('aiStatus').textContent=text;
+  $('aiStatus').dataset.kind=kind;
 }
-function paintAI() {
-  const node=$('adviser');
-  if(node) {
-    const focused=node.contains(document.activeElement) && document.activeElement.tagName==='INPUT';
-    node.replaceWith(aiPanel());
-    if(focused) $('adviser').querySelector('input').focus();
-  }
-  showMini();
+let settingsRequest=0;
+const apiSuffix=/\/(chat\/completions|responses)\/*$/i;
+function serviceForm() {
+  return {base_url:$('baseUrl').value.trim(),protocol:$('protocol').value,model:$('modelId').value.trim()};
 }
-function scheduleAI() {
-  const plan=activePlan();
-  const token=plan?JSON.stringify([game,profile.mode,view.location,plan.actions,plan.risks,plan.goal,plan.dlc]):'';
-  if(token===requested) return;
-  requested=token;
-  clearTimeout(autoTimer);
-  requestNo++;
-  pending=false;
-  reply='';lastQuestion='';
-  paintAI();
-  if(plan?.actions.length && profile.ai && profile.auto) autoTimer=setTimeout(()=>askAI(''),900);
+function sameAddress() {
+  return $('baseUrl').value.trim().replace(/\/+$/,'')===profile.aiService.base_url;
 }
-async function askAI(question) {
-  if(!profile.ai||!activePlan()) return;
-  clearTimeout(autoTimer);
-  const ticket=++requestNo;
-  const snapshot=revision;
-  lastQuestion=question;
-  pending=true;
-  paintAI();
-  try {
-    const answer=await api.ask(question,snapshot,profile.mode);
-    if(ticket===requestNo) reply=answer;
-  } catch(error) {
-    if(ticket===requestNo) reply=error.message;
-  } finally {
-    if(ticket===requestNo) {pending=false;paintAI();}
-  }
+function hasChanges() {
+  const saved=profile.aiService;
+  return !profile.ai || !sameAddress() || !!$('secret').value.trim() || $('protocol').value!==saved.protocol ||
+    $('modelId').value.trim()!==saved.model;
+}
+function updateKeyForm() {
+  const local=/^(?:https?:\/\/)?(?:localhost|127\.0\.0\.1|\[::1\])(?=[:/]|$)/i.test($('baseUrl').value.trim());
+  const savedKey=profile.aiHasKey && sameAddress();
+  $('secret').placeholder=savedKey?'已加密保存，粘贴新密钥可替换':local?'本机服务可留空':'粘贴此服务的 API Key';
+  $('testKey').textContent=hasChanges() || profile.auto!==$('autoAI').checked?'测试并保存':'测试连接';
+  $('clearKey').hidden=!profile.ai;
+  if(!hasChanges() && verified) aiStatus('连接成功，可以在悬浮窗中提问。','ok');
+  else if(!hasChanges()) aiStatus('已保存，可测试连接。');
+  else if(!sameAddress()) aiStatus('支持基础地址和完整接口链接。更换地址后需重新填写密钥，本机服务可留空。');
+  else if($('secret').value.trim() || local || savedKey) aiStatus('点击「测试并保存」验证所选模型。');
+  else aiStatus('可直接粘贴 DeepSeek 密钥，也可更换上方地址。');
+}
+function manualModel(value) {
+  $('modelId').value=value;
+  $('modelId').hidden=false;
+  $('modelList').hidden=true;
+  $('modelLabel').htmlFor='modelId';
+}
+function addressChanged() {
+  const endpoint=$('baseUrl').value.trim().match(apiSuffix);
+  if(endpoint) $('protocol').value=endpoint[1].toLowerCase()==='responses'?'responses':'chat';
+  $('secret').value='';
+  manualModel(sameAddress()?profile.aiService.model:'');
+  updateKeyForm();
+}
+function fillService(service) {
+  $('baseUrl').value=service.base_url;
+  $('protocol').value=service.protocol;
+  $('secret').value='';
+  manualModel(service.model);
+  updateKeyForm();
 }
 function openSettings() {
-  $('secret').value='';
-  $('secret').placeholder=profile.ai?'已保存，留空沿用原密钥':'粘贴 API Key';
+  if($('config').open || !profile.aiService) return;
   $('autoAI').checked=profile.auto;
-  $('clearKey').hidden=!profile.ai;
-  $('aiStatus').textContent=profile.ai?'已保存到当前 Windows 账户。':'';
+  fillService(profile.aiService);
   $('config').showModal();
-  $('secret').focus();
+  if(!profile.ai) $('secret').focus();
 }
-async function configure(remove) {
-  const value=$('secret').value.trim();
-  if(!remove && !profile.ai && !value) { $('aiStatus').textContent='请填入 API Key。';return; }
-  const auto=$('autoAI').checked;
+function setConfigBusy(busy) {
+  configuring=busy;
+  for(const field of $('keyForm').querySelectorAll('input,select,button')) field.disabled=busy;
+}
+async function configure(operation) {
+  if(configuring) return;
+  const ticket=++settingsRequest;
+  const service=serviceForm();
+  const changed=hasChanges();
+  const key=$('secret').value.trim() || (sameAddress()?null:'');
+  const remove=operation==='delete';
+  const check=operation==='test';
+  const auto=!remove && $('autoAI').checked;
+  setConfigBusy(true);
   try {
-    profile.ai=await api.configure_ai(remove?'':value||null,auto);
-    profile.auto=auto;
-    $('secret').value='';
-    $('config').close();
-    requested='';
-    scheduleAI();
-  } catch(e) { $('aiStatus').textContent=e.message; }
+    if(operation==='models') {
+      aiStatus('正在获取模型列表…');
+      const models=await api.ai_models(key,service);
+      if(ticket!==settingsRequest) return;
+      const list=$('modelList');
+      list.replaceChildren(...models.map(id=>new Option(id,id)),new Option('手动输入模型 ID…',''));
+      if(models.includes(service.model)) list.value=service.model;
+      $('modelId').value=list.value;
+      $('modelId').hidden=true;
+      $('modelLabel').htmlFor='modelList';
+      list.hidden=false;
+      updateKeyForm();
+      aiStatus('已获取 '+models.length+' 个模型，请确认所选模型和协议。','ok');
+      return;
+    }
+    if(check) {
+      aiStatus('正在测试 '+service.model+'，部分模型需要等待几十秒…');
+      await api.test_ai(key,service);
+      if(ticket!==settingsRequest) return;
+    }
+    await api.configure_ai(remove?'':key,auto,remove?null:service);
+    Object.assign(profile,await api.ai_state());
+    verified=check || (!remove && !changed && verified);
+    if(ticket===settingsRequest) {
+      $('autoAI').checked=profile.auto;
+      fillService(profile.aiService);
+      if(remove) aiStatus('AI 配置和密钥已清除，自动解读已关闭。','ok');
+      else if(check) aiStatus('连接成功 · '+profile.aiService.model+' 已保存，可在悬浮窗提问。','ok');
+      else aiStatus(verified?'设置已保存，连接测试成功。':'已保存，尚未测试连接。','ok');
+    }
+    $('settings').textContent=verified?'AI 已连接':profile.ai?'AI 已配置':'AI 设置';
+    await publishGuide();
+  } catch(error) {
+    if(ticket!==settingsRequest) return;
+    if(check && !changed) {
+      verified=false;
+      $('settings').textContent='AI 已配置';
+    }
+    aiStatus(error.message+(check && changed?' 新配置尚未保存。':''),'error');
+  } finally {
+    if(ticket===settingsRequest) setConfigBusy(false);
+  }
 }
 function selectGame(id) {
   if(id && !profile.games.some(item=>item.id===id)) return;
@@ -239,12 +288,12 @@ function selectGame(id) {
   $('game').hidden=!game;
   $('slotTools').hidden=true;
   $('changeSave').setAttribute('aria-expanded','false');
-  draft='';
   slotOptions([]);
-  switchSave();
+  openBook();
 }
 function applyStartup(state, preferred=state.game) {
   profile=state;
+  $('settings').textContent=verified?'AI 已连接':profile.ai?'AI 已配置':'AI 设置';
   for(const id of ['storageWarning','pluginStorageWarning']) {
     $(id).textContent=state.storageWarning||'';
     $(id).hidden=!state.storageWarning;
@@ -349,7 +398,7 @@ async function changePlugin(item,remove) {
   const operation=remove?'卸载':item.installed?'更新':'安装';
   changingPlugin=true;
   clearTimeout(timer);
-  clearTimeout(autoTimer);
+
   sequence++;
   $('modNote').textContent='正在'+operation+'「'+item.name+'」…';
   paintPlugins();
@@ -376,19 +425,40 @@ async function changePlugin(item,remove) {
 async function startJourney() {
   $('autoSave').onclick=()=>{
     selected[game]='';
-    $('slotTools').hidden=true;
-    $('changeSave').setAttribute('aria-expanded','false');
-    switchSave();
+    switchSave(!following || !Object.keys(book).length);
   };
-  $('changeSave').onclick=()=>{
-    $('slotTools').hidden=!$('slotTools').hidden;
-    $('changeSave').setAttribute('aria-expanded',!$('slotTools').hidden);
-  };
-  $('mini').onclick=toggleMini;
+  $('mini').onclick=showCompanion;
   $('settings').onclick=openSettings;
-  $('config').onclose=()=>{$('secret').value='';};
-  $('keyForm').onsubmit=e=>{e.preventDefault();configure(false);};
-  $('clearKey').onclick=()=>configure(true);
+  $('config').onclose=()=>{
+    settingsRequest++;
+    setConfigBusy(false);
+    $('secret').value='';
+  };
+  $('getModels').onclick=()=>configure('models');
+  $('aiDefault').onclick=()=>fillService(profile.aiDefault);
+  $('baseUrl').oninput=addressChanged;
+  $('protocol').onchange=()=>{
+    $('baseUrl').value=$('baseUrl').value.trim().replace(apiSuffix,'');
+    updateKeyForm();
+  };
+  $('modelList').onchange=()=>{
+    const model=$('modelList').value;
+    if(model) $('modelId').value=model;
+    else {manualModel('');$('modelId').focus();}
+    updateKeyForm();
+  };
+  $('secret').oninput=()=>{
+    const value=$('secret').value.trim();
+    if(/^https?:\/\//i.test(value) && !/[?@#]/.test(value)) {
+      $('baseUrl').value=value;
+      addressChanged();
+    } else updateKeyForm();
+  };
+  $('modelId').oninput=updateKeyForm;
+  $('autoAI').onchange=updateKeyForm;
+  $('keyForm').onsubmit=e=>{e.preventDefault();configure('test');};
+  $('saveOnly').onclick=()=>configure('save');
+  $('clearKey').onclick=()=>configure('delete');
   document.querySelectorAll('.dismiss').forEach(btn=>btn.onclick=()=>btn.closest('dialog').close());
   $('packs').onclick=openPlugins;
   $('checkUpdates').onclick=checkUpdates;
@@ -399,7 +469,7 @@ async function startJourney() {
     // 路线随读档一起计算。点击立即展示，偏好按点击顺序写入。
     profile.mode=mode;
     renderPage();
-    scheduleAI();
+    publishGuide();
     modeWrite=modeWrite.then(()=>api.mode(mode)).catch(()=>{
       if(profile.mode===mode) $('modeSummary').append(' · 本次已切换，偏好保存失败。');
     });

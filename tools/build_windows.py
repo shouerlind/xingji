@@ -11,7 +11,8 @@ from zipfile import ZIP_DEFLATED, ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ASSETS = ('guide.html', 'guide.css', 'pixel.js', 'guide.js', 'journey.js', 'publisher.pub')
+ASSETS = ('guide.html', 'guide.css', 'pixel.js', 'guide.js', 'journey.js',
+          'companion.html', 'companion.js', 'publisher.pub')
 ARCHIVE = 'Xingji-Windows-x64.zip'
 # 这些依赖由动态安装的 ZIP 游戏插件导入，静态扫描无法解析。
 IMPORTS = ('argparse', 'base64', 'importlib.resources', 'json', 'os', 'pathlib',

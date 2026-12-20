@@ -129,7 +129,8 @@ def _load(path,game):
         adapter=importlib.util.module_from_spec(spec)
         sys.modules[name]=adapter
         spec.loader.exec_module(adapter)
-        if not all(callable(getattr(adapter,k,None)) for k in ('discover','parse')):
+        has_save = all(callable(getattr(adapter, k, None)) for k in ('discover', 'parse'))
+        if not has_save and not callable(getattr(adapter, 'encyclopedia', None)):
             raise ValueError('缺少游戏插件入口。')
         return adapter
     except Exception as error:
@@ -197,7 +198,12 @@ class Plugins:
             catalog = json.loads(_download('catalog.json', 512 * 1024))
             games = _verify(catalog)
             with self._catalog_lock:
-                self.catalog, self.available = catalog, games
+                older = any(key in games and _version(games[key]) < _version(game)
+                            for key, game in self.available.items())
+                if not older:
+                    self.catalog, self.available = catalog, games
+            if older:
+                return self.listing('本地目录的插件版本较新，已保留本地版本。')
             try:
                 preferences.save('plugin-catalog.json', catalog)
             except OSError as error:

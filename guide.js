@@ -2,8 +2,9 @@
 const $ = id => document.getElementById(id);
 const navButtons = document.querySelectorAll('nav button');
 const selected = Object.create(null);
-const categories = {tasks:'任务',chests:'宝箱',relics:'奇珍',people:'人物'};
+const categories = {tasks:'任务',chests:'宝箱',relics:'奇珍',people:'人物',areas:'区域'};
 let game='', page='home', view=null, rows=[], revision='', lastOptions='';
+let book={}, following=false, canRead=false;
 let api, timer, sequence=0, openKey=null;
 const trail=[];
 
@@ -48,7 +49,7 @@ function stat(art,label) {
   $('stats').append(item);
 }
 function decorate(row,group) {
-  const state = group==='chests' ? (row.done===null?'待确认':row.done?'已开启':'未开启') : row.status;
+  const state = group==='chests' ? (row.done==null?'':row.done?'已开启':'未开启') : row.status;
   const regions=[row.area,...(row.steps||[]).map(step=>step.area),row.scene].filter(Boolean)
     .flatMap(place=>place.split('、')).filter(Boolean);
   const search=[row.title,row.kind,...regions,row.current,row.route,row.reward,row.condition,row.warning,row.material,
@@ -59,37 +60,52 @@ function prepare(data) {
   view=data;
   rows=[];
   const journal=view?.journal;
-  $('source').textContent=[view?.origin,view?.label].filter(Boolean).join(' · ');
-  $('place').textContent=view?.location || '等待存档';
-  $('chapter').textContent=view ? '当前位置' : $('game').selectedOptions[0]?.text||'行迹';
+  const name=profile.games.find(item=>item.id===game)?.name;
+  $('source').textContent=view?[view.origin,view.label].filter(Boolean).join(' · '):
+    following?'正在查找存档':'浏览百科';
+  $('chapter').textContent=view?'当前进度 · '+view.location:'游戏百科';
+  $('place').textContent=name||'行迹';
   $('thumb').hidden=!journal?.image;
   if(journal?.image) $('thumb').src=journal.image;
   else $('thumb').removeAttribute('src');
   $('stats').replaceChildren();
+  const counts={};
+  for(const group of Object.keys(categories)) {
+    // 以百科为全集，进度只覆盖同一条目。互斥分支仍然可以查阅。
+    const entries=new Map((book[group]||[]).map(item=>[String(item.id),item]));
+    for(const item of journal?.[group]||[]) {
+      const id=String(item.id);
+      entries.set(id,{...entries.get(id),...item});
+    }
+    counts[group]=entries.size;
+    for(const item of entries.values()) rows.push(decorate(item,group));
+  }
   for(const button of navButtons) {
     const group=button.dataset.page;
-    if(group in categories) button.hidden=!journal?.[group]?.length;
+    if(group in categories) button.hidden=!counts[group];
+    if(group==='route') button.hidden=!view;
+    const count=button.querySelector('small');
+    if(count) count.textContent=group==='home'?rows.length:counts[group];
   }
-  $('query').disabled=!Object.keys(categories).some(group=>journal?.[group]?.length);
-  $('query').parentElement.hidden=$('query').disabled;
-  $('nav').hidden=$('query').disabled && !view?.changes?.length;
+  $('query').disabled=!rows.length;
+  $('query').parentElement.hidden=!rows.length;
+  $('nav').hidden=!rows.length && !view;
   $('history').hidden=!view?.changes?.length;
-  if (page==='history' && $('history').hidden) page='home';
-  if (journal) {
-    for(const group of Object.keys(categories)) {
-      if(Array.isArray(journal[group])) rows.push(...journal[group].map(row=>decorate(row,group)));
-    }
-    if(view.facts?.['金钱']!=null) stat('coin',view.facts['金钱']);
-    if(view.facts?.['宝箱记录']!=null) stat('chest','已开宝箱 '+view.facts['宝箱记录']);
-    if(view.facts?.['八仙奇珍']!=null) stat('gem','奇珍 '+view.facts['八仙奇珍']);
-    const order = row => {
-      if (row.group==='tasks') {
-        if (row.id===journal.tracked) return 0;
-        if (row.id===journal.main) return 1;
-        if (row.state==='进行中') return row.area===view.location?2:3;
+  if((page==='history' && $('history').hidden) || (page==='route' && !view)) page='home';
+  if(!rows.length && view) page='route';
+  if(rows.length) stat('scroll',rows.length.toLocaleString('zh-CN')+' 条资料');
+  if(view?.facts?.['金钱']!=null) stat('coin',view.facts['金钱']);
+  if(view?.facts?.['宝箱记录']!=null) stat('chest','已开宝箱 '+view.facts['宝箱记录']);
+  if(view?.facts?.['八仙奇珍']!=null) stat('gem','奇珍 '+view.facts['八仙奇珍']);
+  if(journal) {
+    const order=row=>{
+      if(row.group==='tasks') {
+        if(row.id===journal.tracked) return 0;
+        if(row.id===journal.main) return 1;
+        if(row.state==='进行中') return row.area===view.location?2:3;
         return row.state==='已完成'?7:6;
       }
-      if (row.group==='chests') return (row.area===view.location?0:4)+(row.done===false?0:row.done===null?1:2);
+      if(row.group==='chests') return (row.area===view.location?0:4)+(row.done===false?0:row.done===true?1:2);
       return row.state==='修复中'?1:row.state==='未收集'?2:3;
     };
     rows.sort((a,b)=>order(a)-order(b));
@@ -129,7 +145,7 @@ function entry(row,compact=false) {
   const head=el('div','','rowHead');
   if (!compact) head.append(el('span',row.kind || categories[row.group],'tag'));
   if (compact) head.append(el('h3',row.title));
-  head.append(status(row));
+  if(row.state) head.append(status(row));
   node.append(head);
   if(!compact) {
     node.append(el('h3',row.title));
@@ -190,7 +206,8 @@ function detail(row,refresh=false) {
   crumb.append([row.kind || categories[row.group],row.area].filter(Boolean).join('  /  '));
   const body=$('detail');
   const title=el('div','','titleBar');
-  title.append(el('h2',row.title),status(row));
+  title.append(el('h2',row.title));
+  if(row.state) title.append(status(row));
   body.replaceChildren(title);
   const section=(name,text)=>{ if(text) body.append(el('h3',name),el('p',text)); };
   if(row.warning) body.append(el('div',row.warning,'warning'));
@@ -236,9 +253,9 @@ function detail(row,refresh=false) {
   }
   if(row.group==='tasks' && row.area) {
     const stops=row.area.split('、');
-    const nearby=rows.filter(box=>box.group==='chests' && stops.includes(box.area) && box.done===false);
+    const nearby=rows.filter(box=>box.group==='chests' && stops.includes(box.area) && (!view || box.done===false));
     if(nearby.length) {
-      body.append(el('h3','沿途未开宝箱 · '+nearby.length+' 处'));
+      body.append(el('h3',(view?'沿途未开宝箱':'沿途宝箱')+' · '+nearby.length+' 处'));
       for(const box of nearby) body.append(entry(box,true));
     }
   }
@@ -256,7 +273,7 @@ function options(id,label,values,requested) {
   select.hidden=values.length<2;
 }
 function configureFilters(defaults=null) {
-  const scope=rows.filter(row=>page==='search'||row.group===page);
+  const scope=rows.filter(row=>page==='home'||page==='search'||row.group===page);
   const unique=key=>[...new Set(scope.map(r=>r[key]).filter(Boolean))];
   const selectedValue=name=>defaults?(defaults[name]||''):undefined;
   const areas=[...new Set(scope.flatMap(row=>row.regions))].sort((a,b)=>a.localeCompare(b,'zh-CN'));
@@ -281,6 +298,7 @@ function bindSearch() {
     } else if(page==='search') {
       // 只退出结果页，保留光标和用户正在编辑的空格。
       page='home';
+      configureFilters({});
       renderPage();
     }
   }
@@ -294,7 +312,7 @@ function bindSearch() {
   });
   document.addEventListener('keydown',event=>{
     if(event.key!=='/' || event.isComposing || event.ctrlKey || event.altKey || event.metaKey) return;
-    if(query.disabled || document.querySelector('dialog[open]') || document.body.classList.contains('compact')) return;
+    if(query.disabled || document.querySelector('dialog[open]')) return;
     if(event.target.isContentEditable || event.target.matches('input, textarea, select')) return;
     event.preventDefault();
     query.focus();
@@ -305,9 +323,9 @@ function renderPage() {
   const content=$('content');
   content.replaceChildren();
   $('filters').hidden=true;
-  navButtons.forEach(button=>button.setAttribute('aria-pressed',button.dataset.page===page));
-  if(!view) return;
-  if(page==='home' && !activePlan()) {
+  navButtons.forEach(button=>button.setAttribute('aria-pressed',button.dataset.page===(page==='search'?'home':page)));
+  if(!view && !rows.length) return;
+  if(page==='route' && !activePlan()) {
     const tips=panel('下一步建议','compass');
     for (const text of view.tips||[]) tips.append(el('p',text,'historyRow'));
     const details=panel('存档进度','scroll');
@@ -316,7 +334,7 @@ function renderPage() {
     if(details.childElementCount>1) content.append(details);
     return;
   }
-  if(page==='home') {
+  if(page==='route') {
     content.append(planHome());
     return;
   }
@@ -329,7 +347,7 @@ function renderPage() {
   $('filters').hidden=false;
   const terms=$('query').value.trim().toLowerCase().split(/\s+/);
   const filterKeys=['kind','state'];
-  const filtered=rows.filter(row=>(page==='search'||page===row.group) &&
+  const filtered=rows.filter(row=>(page==='home'||page==='search'||page===row.group) &&
     (!$('area').value || row.regions.includes($('area').value)) &&
     filterKeys.every(key=>!$(key).value || row[key]===$(key).value) && terms.every(term=>row.search.includes(term)));
   if(page==='search') {
@@ -343,64 +361,136 @@ function renderPage() {
     return;
   }
   const results=el('div','','results');
-  for(const row of filtered) results.append(entry(row));
   content.append(results);
+  let shown=0;
+  const more=action('继续浏览',draw,'more');
+  function draw() {
+    for(const row of filtered.slice(shown,shown+60)) results.append(entry(row));
+    shown=results.childElementCount;
+    more.hidden=shown===filtered.length;
+    more.textContent='继续浏览 · 还有 '+(filtered.length-shown)+' 条';
+  }
+  draw();
+  content.append(more);
 }
 async function update(force=false) {
   clearTimeout(timer);
-  if(!game || changingPlugin) return;
+  if(!game || !following || changingPlugin) return;
   const ticket=++sequence;
   if(force) $('status').textContent='正在读取';
   try {
     const snapshot=await api.refresh(game,selected[game]||'',force,revision);
     if(ticket!==sequence) return;
     slotOptions(snapshot.saves||[]);
-    if('view' in snapshot) prepare(snapshot.view);
     revision=snapshot.revision||'';
+    if('view' in snapshot && (snapshot.view || view)) prepare(snapshot.view);
     const warning=snapshot.warning;
-    $('empty').hidden=!!view;
+    $('empty').hidden=!!view || !!rows.length;
+    if(!view) $('source').textContent=snapshot.hint||'等待存档';
     $('empty').textContent=snapshot.hint || (warning?'请检查存档文件，或选取其他存档。':'');
+    if(!rows.length && !view) {
+      $('empty').append(el('p','这个版本的插件需要存档才能查看攻略。'),action('检查百科更新',openPlugins,'primary'));
+    }
     message(warning?warning+(view?' 当前显示上次读取的进度。':''):'');
     $('status').textContent=warning?'等待重试':view?'自动同步中':'等待存档';
     $('status').classList.toggle('live',!!view && !warning);
-    scheduleAI();
-    showMini();
+    publishGuide();
   } catch(error) {
     if(ticket===sequence) {
       $('status').textContent='等待重试';
       $('status').classList.remove('live');
       message('暂时无法更新。'+error.message);
+      publishGuide();
     }
   } finally {
     if(ticket===sequence && game && !changingPlugin) timer=setTimeout(update,2000);
   }
 }
-function switchSave() {
+async function openBook() {
   clearTimeout(timer);
-  sequence++;
+  const ticket=++sequence;
+  const key=game;
+  book={};
+  canRead=false;
+  following=false;
   revision='';
   page='home';
   $('query').value='';
   message('');
   prepare(null);
-  scheduleAI();
-  $('saveTools').hidden=!game;
+  $('saveTools').hidden=!key;
+  $('mini').hidden=!key;
+  $('mini').disabled=!!key;
+  $('autoSave').hidden=true;
+  $('changeSave').hidden=true;
   $('status').classList.remove('live');
-  if(!game) {
-    $('status').textContent='等待安装';
+  $('empty').hidden=!!key;
+  $('status').textContent=key?'正在载入':'等待安装';
+  if(!key) {
     $('chapter').textContent='开始使用';
     $('place').textContent='选择游戏插件';
-    $('empty').hidden=false;
-    $('empty').replaceChildren(el('p','安装游戏插件后，行迹会自动查找本机存档。'),action('打开插件中心',openPlugins,'primary'));
+    $('empty').replaceChildren(el('p','安装游戏插件后，即可打开这款游戏的百科。'),action('打开插件中心',openPlugins,'primary'));
+    publishGuide();
     return;
   }
-  $('empty').hidden=true;
-  $('place').textContent='正在读取存档';
-  update(true);
+  try {
+    const result=await api.encyclopedia(key);
+    if(ticket!==sequence) return;
+    book=result.journal||{};
+    canRead=result.canRead;
+    prepare(null);
+    $('mini').disabled=false;
+    updateSaveControls();
+    if(!rows.length) {
+      $('empty').hidden=false;
+      $('empty').replaceChildren(el('p','当前插件仅支持读档，更新插件可查看独立百科。'),action('打开插件中心',openPlugins,'primary'));
+      if(canRead) switchSave();
+    } else if(companionOpen && canRead) switchSave();
+    else publishGuide();
+  } catch(error) {
+    if(ticket!==sequence) return;
+    $('status').textContent='加载失败';
+    message(error.message);
+    publishGuide();
+  }
+}
+function updateSaveControls() {
+  $('autoSave').hidden=!canRead;
+  $('changeSave').hidden=!canRead;
+  $('autoSave').textContent=following && Object.keys(book).length?'停止跟随':'自动读档';
+  $('autoSave').title=following?'回到纯百科模式':'跟随当前 Steam 用户的最新存档';
+  if(!following) {
+    $('source').textContent=canRead?'打开悬浮窗时自动匹配存档':'当前插件提供百科资料';
+    $('status').textContent='百科模式';
+    $('status').classList.remove('live');
+  }
+}
+function switchSave(enabled=true) {
+  clearTimeout(timer);
+  sequence++;
+  revision='';
+  following=enabled && canRead;
+  $('slotTools').hidden=true;
+  $('changeSave').setAttribute('aria-expanded','false');
+  message('');
+  prepare(null);
+  updateSaveControls();
+  $('empty').hidden=!!rows.length || following;
+  if(following) update(true);
+  else publishGuide();
 }
 window.addEventListener('pywebviewready',()=>{
   api=window.pywebview.api;
   $('game').onchange=()=>selectGame($('game').value);
+  $('changeSave').onclick=()=>{
+    $('slotTools').hidden=!$('slotTools').hidden;
+    $('changeSave').setAttribute('aria-expanded',!$('slotTools').hidden);
+    if(!following && !$('slotTools').hidden) {
+      switchSave();
+      $('slotTools').hidden=false;
+      $('changeSave').setAttribute('aria-expanded','true');
+    }
+  };
   $('slots').onchange=()=>{selected[game]=$('slots').value;switchSave();};
   $('refresh').onclick=()=>update(true);
   $('browse').onclick=async()=>{

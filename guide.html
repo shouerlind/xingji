@@ -14,7 +14,7 @@
   <label class="search"><i aria-hidden="true"></i><input type="search" id="query" placeholder="搜索任务、人物、地点或奖励" aria-label="搜索全部攻略" autocomplete="off" spellcheck="false" enterkeyhint="search"><kbd> / </kbd></label>
   <span id="status" role="status" title="每两秒检查存档变化">正在连接</span>
   <button id="settings">AI 设置</button>
-  <button id="mini" hidden>悬浮窗</button>
+  <button id="mini" class="primary" hidden>打开悬浮窗</button>
   <button id="pin" aria-pressed="false" title="窗口置顶">置顶</button>
 </div></header>
 <main class="wrap">
@@ -35,11 +35,13 @@
   </div>
   <section id="empty" hidden></section>
   <nav id="nav" hidden aria-label="攻略分类">
-    <button data-page="home"><canvas data-art="compass"></canvas>当前攻略</button>
-    <button data-page="tasks"><canvas data-art="scroll"></canvas>任务簿</button>
-    <button data-page="chests"><canvas data-art="chest"></canvas>宝箱图鉴</button>
-    <button data-page="relics"><canvas data-art="gem"></canvas>八仙奇珍</button>
-    <button data-page="people">人物</button>
+    <button data-page="home"><canvas data-art="compass"></canvas>全部条目<small></small></button>
+    <button data-page="tasks"><canvas data-art="scroll"></canvas>任务<small></small></button>
+    <button data-page="chests"><canvas data-art="chest"></canvas>宝箱<small></small></button>
+    <button data-page="relics"><canvas data-art="gem"></canvas>奇珍<small></small></button>
+    <button data-page="people">人物<small></small></button>
+    <button data-page="areas">区域<small></small></button>
+    <button data-page="route" hidden><canvas data-art="flag"></canvas>路线详情</button>
     <button data-page="history" id="history">存档变化</button>
   </nav>
   <div id="filters" hidden>
@@ -53,16 +55,30 @@
   <div id="modeSummary" role="status" hidden></div>
   <div id="content"></div>
 </main>
-<div id="floating" hidden></div>
-<dialog id="config">
-  <div class="sheetTop">AI 设置<button class="dismiss" aria-label="关闭设置">×</button></div>
+
+<dialog id="config" aria-labelledby="configTitle">
+  <div class="sheetTop"><h2 id="configTitle">AI 设置</h2><button class="dismiss" aria-label="关闭设置">×</button></div>
   <form id="keyForm">
-    <label for="secret">DeepSeek API Key</label>
-    <input type="password" id="secret" autocomplete="off" placeholder="粘贴 API Key" maxlength="512">
-    <p>密钥由当前 Windows 账户加密保存。提问时会把问题、进度摘要和相关攻略发送给 DeepSeek，按你的账户用量计费。</p>
-    <label><input id="autoAI" type="checkbox" checked> 路线变化时自动解读下一步</label>
-    <p id="aiStatus" role="status"></p>
-    <div class="titleBar"><button type="button" id="clearKey">删除密钥</button><button class="primary">保存</button></div>
+    <div class="titleBar"><label for="baseUrl">API 地址</label><button type="button" class="link" id="aiDefault">恢复 DeepSeek 默认值</button></div>
+    <input id="baseUrl" autocomplete="off" spellcheck="false" placeholder="粘贴基础地址或完整接口链接" maxlength="1024">
+    <label for="protocol">接口协议</label>
+    <select id="protocol">
+      <option value="chat">OpenAI · Chat Completions</option>
+      <option value="responses">OpenAI · Responses</option>
+    </select>
+    <label for="secret">API Key</label>
+    <input type="password" id="secret" autocomplete="off" placeholder="粘贴 API Key" maxlength="2048">
+    <div class="titleBar"><label id="modelLabel" for="modelId">模型</label><button type="button" class="link" id="getModels">获取模型</button></div>
+    <select id="modelList" aria-labelledby="modelLabel" hidden></select>
+    <input id="modelId" placeholder="手动输入模型 ID，或点击获取模型" autocomplete="off" spellcheck="false" maxlength="256">
+    <label><input id="autoAI" type="checkbox"> 在悬浮窗中自动解读路线变化</label>
+    <p>密钥由当前 Windows 账户加密保存。测试只发送「只回复 OK」。提问和自动解读会向所选服务发送进度摘要与相关攻略，追问还会附上最近四轮对话。</p>
+    <p id="aiStatus" role="status" aria-live="polite"></p>
+    <div class="keyActions">
+      <button type="button" id="clearKey">清除配置</button>
+      <button type="button" id="saveOnly">仅保存</button>
+      <button id="testKey" class="primary">测试并保存</button>
+    </div>
   </form>
 </dialog>
 <dialog id="packages" aria-labelledby="pluginTitle">

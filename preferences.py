@@ -63,16 +63,36 @@ def _protect(raw, decrypt=False):
         ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(out.data))
 
 
-def store_key(value):
-    key = value.strip()
-    if not key:
+def read_ai():
+    # 复用原配置文件，旧版本只保存了加密后的 DeepSeek Key 字符串。
+    data = read('deepseek.json')
+    if isinstance(data, str) and data:
+        return {'secret': data, 'auto': bool(read('auto.json', False))}
+    return data if isinstance(data, dict) else {}
+
+
+def save_ai(service, key, auto):
+    if service is None:
         (ROOT / 'deepseek.json').unlink(missing_ok=True)
         return
-    if not key.isascii() or not key.isprintable() or ' ' in key or not 12 <= len(key) <= 512:
-        raise ValueError('请粘贴完整的 DeepSeek API Key。')
-    save('deepseek.json', _protect(key.encode()).hex())
+    # 地址、密钥和自动解读选项一起替换，避免只写入一部分。
+    secret = ''
+    if key:
+        bound = json.dumps([service['base_url'], key]).encode()
+        secret = _protect(bound).hex()
+    save('deepseek.json', {'service': service, 'secret': secret, 'auto': bool(auto)})
 
 
-def get_key():
-    encoded = read('deepseek.json')
-    return _protect(bytes.fromhex(encoded), True).decode() if encoded else ''
+def get_key(saved):
+    if not saved.get('secret'):
+        return ''
+    try:
+        value = _protect(bytes.fromhex(saved['secret']), True).decode()
+        if 'service' not in saved:
+            return value
+        address, key = json.loads(value)
+        if address == saved['service']['base_url']:
+            return key
+    except (ValueError, TypeError, KeyError, OSError):
+        pass
+    raise ValueError('无法读取此地址的密钥，请在 AI 设置中重新填写。')
