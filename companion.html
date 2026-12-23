@@ -1,20 +1,57 @@
 <!doctype html>
 <html lang="zh-CN"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>行迹 · 随玩向导</title><style>/* guide.css */</style>
+<title>行迹 · 随玩 HUD</title><style>/* guide.css */</style>
 </head>
-<body class="companion">
-  <div class="guideTop">
-    <button id="book" title="回到主窗口查攻略">‹ 百科</button>
-    <strong id="location">随玩向导</strong>
-    <select id="goal" aria-label="游玩目标" hidden></select>
-  </div>
-  <div id="guideScroll">
-    <div class="savedRow">
-      <button id="saved" title="在主窗口切换存档"></button>
-      <span id="hotkeyHint" class="hotkeyHint" hidden></span>
+<body class="hudBody">
+  <!-- 无框拖拽顶栏 -->
+  <div class="hudBar">
+    <div class="hudDrag pywebview-drag-region" title="按住此处拖动 HUD">
+      <span class="hudDot" id="liveDot"></span>
+      <strong id="location" class="hudLoc">随玩 HUD</strong>
     </div>
-    <section id="step" class="feature" hidden></section>
+    <select id="goal" class="hudGoal" aria-label="游玩目标" hidden></select>
+    <button id="opacityBtn" class="hudBarBtn mono" title="切换透明度（92% / 78% / 100%）">92%</button>
+    <button id="compactBtn" class="hudBarBtn" title="切换极简 HUD / 完整展开">极简</button>
+    <button id="book" class="hudBarBtn" title="回到主窗口地图与百科">百科</button>
+    <button id="closeHud" class="hudBarBtn hudClose" title="关闭 HUD (Alt+G 随时唤出)" aria-label="关闭">×</button>
+  </div>
+
+  <!-- 实时存档变化轻提示条 -->
+  <div id="pulseBar" class="hudPulse" hidden></div>
+
+  <!-- 固定不滚走的核心追踪头（罗盘指针 + 下一步 + 风险） -->
+  <section id="tracker" class="hudTracker">
+    <div class="trackerRow">
+      <div class="compassDial" id="compassDial" hidden title="指向当前目标相对存档位置的方向">
+        <svg id="compassNeedle" width="24" height="24" viewBox="0 0 24 24" aria-hidden="true">
+          <polygon points="12,2 16.5,17 12,13.5 7.5,17" fill="#e2a856"/>
+          <circle cx="12" cy="12" r="2" fill="#0b1115"/>
+        </svg>
+        <span id="compassDist" class="compassSub">附近</span>
+      </div>
+      <div class="trackerBody">
+        <div class="trackerMeta" id="trackerMeta"></div>
+        <div class="trackerTitle" id="trackerTitle">等待同步</div>
+        <p class="trackerText" id="trackerText">打开游戏存档后，这里会实时指示方向、步数与防错过提醒。</p>
+      </div>
+    </div>
+    <details id="trackerAlt" class="trackerAlt" hidden>
+      <summary>找不到？换个参照物</summary>
+      <p id="trackerAltText"></p>
+    </details>
+    <div id="trackerRisk" class="hudRiskBar" hidden></div>
+    <div class="trackerActions">
+      <button id="saved" class="link" style="color:var(--muted)" title="在主窗口切换存档"></button>
+      <div style="display:flex;align-items:center;gap:6px">
+        <button id="quickSnap" class="link" title="截屏并展开 AI (Alt+S)">📷 截屏</button>
+        <button id="expandToggle" class="link">收起为极简 ▴</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- 展开区：雷达 + 风险/DLC + 对话 -->
+  <div id="guideScroll" class="hudScroll">
     <details id="radarBox" class="radarBox" open hidden>
       <summary>
         <span>方位雷达</span>
@@ -27,6 +64,8 @@
     <p id="explanation" hidden></p>
     <div id="conversation" role="log" aria-live="polite"></div>
   </div>
+
+  <!-- 展开区底部：截图预览 + 命令输入 -->
   <div id="chatControls">
     <div id="shotBox" class="shotBox" hidden>
       <img id="shotPreview" alt="已截取的游戏画面">
@@ -45,10 +84,13 @@
       <button id="setup" class="link">AI 设置</button>
       <button id="snap" class="link" title="截取当前游戏窗口画面 (Alt+S)">📷 截屏</button>
       <button id="webToggle" class="link webToggle" aria-pressed="false" title="开启后联网检索公开攻略（标为待核实）">🌐 联网</button>
-      <button id="explain" class="link" hidden>解读这一步</button>
+      <button id="explain" class="link" hidden>解读</button>
       <button id="forget" class="link" hidden>清空</button>
     </div>
-    <form id="ask" class="ask"><input id="prompt" maxlength="300" placeholder="向 AI 提问…" aria-label="向 AI 提问" autocomplete="off"><button class="primary" id="send">发送</button></form>
+    <form id="ask" class="ask">
+      <input id="prompt" maxlength="300" placeholder="按 Alt+S 截屏，或直接追问…" aria-label="向 AI 提问" autocomplete="off">
+      <button class="primary" id="send">发送</button>
+    </form>
     <p id="feedback" role="status"></p>
   </div>
 <script>/* companion.js */</script>

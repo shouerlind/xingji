@@ -1,7 +1,9 @@
 """行迹 · 本机存档攻略。"""
 from __future__ import annotations
 
+import ctypes
 import json
+import os
 import time
 from dataclasses import dataclass
 from datetime import datetime
@@ -102,6 +104,45 @@ def compare(previous, current):
     return changes
 
 
+def _window_hwnd(window, title=''):
+    if os.name != 'nt' or not window:
+        return 0
+    native = getattr(window, 'native', None)
+    if native is not None:
+        handle = getattr(native, 'Handle', None)
+        if handle is not None:
+            try:
+                return int(handle.ToInt64())
+            except Exception:
+                pass
+    if title:
+        return int(ctypes.windll.user32.FindWindowW(None, title) or 0)
+    return 0
+
+
+def _set_window_opacity(window, alpha: float, title=''):
+    hwnd = _window_hwnd(window, title)
+    if not hwnd:
+        return False
+    clamped = max(0.58, min(1.0, float(alpha)))
+    user32 = ctypes.windll.user32
+    style = user32.GetWindowLongW(hwnd, -20)
+    user32.SetWindowLongW(hwnd, -20, style | 0x80000)
+    return bool(user32.SetLayeredWindowAttributes(hwnd, 0, round(clamped * 255), 2))
+
+
+def _screen_size():
+    if os.name == 'nt':
+        try:
+            user32 = ctypes.windll.user32
+            w, h = int(user32.GetSystemMetrics(0)), int(user32.GetSystemMetrics(1))
+            if w > 400 and h > 300:
+                return w, h
+        except Exception:
+            pass
+    return 1920, 1080
+
+
 class Guide:
     def __init__(self):
         self._custom = {}
@@ -128,6 +169,12 @@ class Guide:
         self._mode = preferences.read('mode.json', 'balanced')
         if self._mode not in preferences.MODES:
             self._mode = 'balanced'
+        self._spoiler_guard = bool(preferences.read('spoiler_guard.json', True))
+        try:
+            self._hud_opacity = max(0.58, min(1.0, float(preferences.read('hud_opacity.json', 0.92))))
+        except (TypeError, ValueError):
+            self._hud_opacity = 0.92
+        self._hud_compact = bool(preferences.read('hud_compact.json', False))
 
     def startup(self):
         installed = self._plugins.installed
@@ -138,7 +185,8 @@ class Guide:
 
     def _state(self, key):
         return {'game': key, 'games': list(self._plugins.installed.values()), 'mode': self._mode,
-                'storageWarning': self._storage_warning,
+                'storageWarning': self._storage_warning, 'spoilerGuard': self._spoiler_guard,
+                'hudOpacity': self._hud_opacity, 'hudCompact': self._hud_compact,
                 'hotkeys': dict(self._hotkey_bindings), 'gapCount': gap_log.count(),
                 'catalog': self._plugins.listing(), **self.ai_state()}
 
@@ -337,18 +385,73 @@ class Guide:
             preferences.save('mode.json', mode)
         return mode
 
+    def set_spoiler_guard(self, enabled):
+        self._spoiler_guard = bool(enabled)
+        try:
+            preferences.save('spoiler_guard.json', self._spoiler_guard)
+        except OSError:
+            pass
+        return self._spoiler_guard
+
+    def hud_set_mode(self, compact):
+        self._hud_compact = bool(compact)
+        try:
+            preferences.save('hud_compact.json', self._hud_compact)
+        except OSError:
+            pass
+        window = self._companion
+        if window and not window.events.closing.is_set():
+            try:
+                if self._hud_compact:
+                    window.resize(364, 240)
+                else:
+                    window.resize(416, 624)
+            except Exception:
+                pass
+        return self._hud_compact
+
+    def hud_set_opacity(self, alpha):
+        try:
+            value = max(0.58, min(1.0, float(alpha)))
+        except (TypeError, ValueError):
+            value = 0.92
+        self._hud_opacity = round(value, 2)
+        try:
+            preferences.save('hud_opacity.json', self._hud_opacity)
+        except OSError:
+            pass
+        window = self._companion
+        if window and not window.events.closing.is_set():
+            _set_window_opacity(window, self._hud_opacity, '行迹 · 随玩 HUD')
+        return self._hud_opacity
+
+    def close_companion(self):
+        window = self._companion
+        if window and not window.events.closing.is_set() and not window.events.closed.is_set():
+            window.destroy()
+
     def show_companion(self):
         import webview
         if self._companion:
             self._companion.restore()
             self._companion.show()
             self._companion_visible = True
+            _set_window_opacity(self._companion, self._hud_opacity, '行迹 · 随玩 HUD')
             return
-        window = webview.create_window('行迹 · 随玩向导', html=page_html('companion'), js_api=self,
-                                       width=428, height=620, min_size=(348, 340), on_top=True,
-                                       text_select=True, background_color='#0d111c')
+        w, h = (364, 240) if self._hud_compact else (416, 624)
+        sw, _ = _screen_size()
+        x = max(16, sw - w - 24)
+        window = webview.create_window(
+            '行迹 · 随玩 HUD', html=page_html('companion'), js_api=self,
+            width=w, height=h, x=x, y=28, min_size=(316, 152),
+            frameless=True, easy_drag=False, shadow=True, on_top=True,
+            text_select=True, background_color='#0b1115',
+        )
         self._companion = window
         self._companion_visible = True
+
+        def on_loaded():
+            _set_window_opacity(window, self._hud_opacity, '行迹 · 随玩 HUD')
 
         def closed():
             if self._companion is window:
@@ -358,6 +461,7 @@ class Guide:
                 if main and not main.events.closing.is_set():
                     main.run_js('companionClosed()')
 
+        window.events.loaded += on_loaded
         # closing 在窗口线程同步执行，等窗口退出后再通知百科，避免阻塞下一次切换。
         window.events.closed += closed
 
@@ -381,11 +485,18 @@ class Guide:
     def capture_to_companion(self):
         shot = self.capture_screen(hide_companion=True)
         self._pending_shot = shot
+        if self._hud_compact:
+            self._hud_compact = False
         window = self._companion
         if window and not window.events.closing.is_set():
+            try:
+                window.resize(416, 624)
+            except Exception:
+                pass
             window.restore()
             window.show()
             self._companion_visible = True
+            _set_window_opacity(window, self._hud_opacity, '行迹 · 随玩 HUD')
             if window.events.loaded.is_set():
                 self._pending_shot = None
                 window.run_js('attachShot(' + json.dumps(shot) + ')')
@@ -550,8 +661,8 @@ def main():
     html = page_html()
     guide = Guide()
     window = webview.create_window('行迹 · 实时攻略', html=html, js_api=guide,
-                                   width=1190, height=830, min_size=(360, 235),
-                                   text_select=True, background_color='#0d111c')
+                                   width=1260, height=840, min_size=(420, 320),
+                                   text_select=True, background_color='#0b1115')
     guide._main = window
     guide._hotkey_bindings = guide._hotkeys.start()
     window.events.closed += guide._close_windows

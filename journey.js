@@ -45,7 +45,7 @@ function extraDetail(row,body) {
 function currentStep(step) {
   const card=el('section','','feature');
   const head=el('div','','rowHead');
-  head.append(icon('flag'),'下一步',el('span',step.area||view.location,'tag'));
+  head.append('下一步',el('span',step.area||view.location,'tag'));
   card.append(head,el('h2',step.title),el('p',step.text));
   const row=rowByKey(step.key);
   const people=peopleIn(step.title+' '+step.text,step.area);
@@ -69,7 +69,7 @@ function planHome() {
   const [step,...later]=plan.actions;
   if(step) left.append(currentStep(step));
   else left.append(el('p','当前路线已走完。可以在任务簿或宝箱图鉴查看其他目标。','panel'));
-  const blockers=panel('先别错过','flag');
+  const blockers=panel('先别错过');
   for(const risk of plan.risks) {
     const row=rowByKey(risk.key);
     const line=action('',()=>row && detail(row),'entry');
@@ -81,13 +81,13 @@ function planHome() {
   if(plan.dlc) {
     const dlc=plan.dlc;
     const task=rowByKey(dlc.key);
-    const section=panel('DLC · '+dlc.title,'scroll',task?'查看任务':'',()=>detail(task));
+    const section=panel('DLC · '+dlc.title,task?'查看任务':'',()=>detail(task));
     section.classList.add('dlc');
     section.append(el('p',dlc.text),el('p',dlc.timing,'timing'));
     right.append(section);
   }
-  right.append(action('在悬浮窗中提问',showCompanion,'primary'));
-  const next=panel('接下来','compass');
+  right.append(action('打开无框随玩 HUD',showCompanion,'primary'));
+  const next=panel('接下来');
   for(const [i,upcoming] of later.entries()) {
     const row=rowByKey(upcoming.key);
     if(!row) continue;
@@ -100,7 +100,7 @@ function planHome() {
   left.append(next);
   const local=rows.filter(r=>r.group==='chests' && r.area===view.location);
   if(local.length) {
-    const boxes=panel(view.location+' · 宝箱','chest','查看位置',()=>navigate('chests',{area:view.location}));
+    const boxes=panel(view.location+' · 宝箱','查看位置',()=>navigate('chests',{area:view.location}));
     const known=local.filter(b=>b.done!=null);
     if(known.length) boxes.append(meter(known.filter(b=>b.done).length,known.length,'已开启'));
     for(const box of local.filter(b=>b.done===false)) boxes.append(action(box.title,()=>detail(box),'key'));
@@ -108,6 +108,16 @@ function planHome() {
   }
   grid.append(left,right);
   return grid;
+}
+function switchMode(mode) {
+  if(profile.mode===mode || !view?.plans?.[mode]) return;
+  profile.mode=mode;
+  renderAtlas();
+  renderPage();
+  publishGuide();
+  modeWrite=modeWrite.then(()=>api.mode(mode)).catch(()=>{
+    if(profile.mode===mode) $('modeSummary').append(' · 本次已切换，偏好保存失败。');
+  });
 }
 function publishGuide() {
   const plan=activePlan();
@@ -125,7 +135,10 @@ function publishGuide() {
     alternate:stepRow?.alternate,
     verified:typeof stepRow?.verified==='boolean'?stepRow.verified:null,
     radar:view?.journal?.radar||null,
+    changes:view?.changes||[],
     hotkeys:profile.hotkeys||{},
+    hudOpacity:profile.hudOpacity ?? 0.92,
+    hudCompact:Boolean(profile.hudCompact),
     risks:plan?.risks||[], dlc:plan?.dlc,
     goal:plan?.goal, tips:view?.tips||[], warning:step?.warning
   };
@@ -133,7 +146,7 @@ function publishGuide() {
 }
 function companionClosed() {
   companionOpen=false;
-  $('mini').textContent='打开悬浮窗';
+  $('mini').textContent='HUD';
 }
 async function showCompanion() {
   $('mini').disabled=true;
@@ -142,7 +155,7 @@ async function showCompanion() {
     await publishGuide();
     await api.show_companion();
     companionOpen=true;
-    $('mini').textContent='查看悬浮窗';
+    $('mini').textContent='HUD · 开';
   } catch(error) {message(error.message);}
   finally {$('mini').disabled=false;}
 }
@@ -150,7 +163,7 @@ function companionAction(actionName,value) {
   if(actionName==='settings') openSettings();
   if(actionName==='save') {
     if(canRead && !following) switchSave();
-    $('slotTools').hidden=false;
+    $('savePopover').hidden=false;
     $('changeSave').setAttribute('aria-expanded','true');
   }
   if(actionName==='book') {
@@ -158,10 +171,7 @@ function companionAction(actionName,value) {
     if(item) detail(item);
     else if(!$('query').disabled) $('query').focus();
   }
-  if(actionName==='mode') {
-    const button=Array.from(modes).find(btn=>btn.dataset.mode===value);
-    if(button) button.click();
-  }
+  if(actionName==='mode') switchMode(value);
 }
 function syncMode() {
   $('modes').hidden=!activePlan()||page!=='route';
@@ -292,17 +302,18 @@ function selectGame(id) {
   game=id;
   $('game').value=id;
   $('game').hidden=!game;
-  $('slotTools').hidden=true;
+  $('savePopover').hidden=true;
   $('changeSave').setAttribute('aria-expanded','false');
   slotOptions([]);
   openBook();
 }
 function applyStartup(state, preferred=state.game) {
   profile=state;
-  $('settings').textContent=verified?'AI 已连接':profile.ai?'AI 已配置':'AI 设置';
+  if(typeof state.spoilerGuard==='boolean') { spoilerGuard=state.spoilerGuard; syncSpoilerBtn(); }
+  $('settings').textContent=verified?'AI ✓':profile.ai?'AI':'AI 设置';
   const hk=state.hotkeys||{};
   if(hk.toggle || hk.capture) {
-    $('mini').title='随玩悬浮窗（'+[hk.toggle?hk.toggle+' 显隐':'',hk.capture?hk.capture+' 截屏问 AI':''].filter(Boolean).join(' / ')+'）';
+    $('mini').title='无框随玩 HUD（'+[hk.toggle?hk.toggle+' 显隐':'',hk.capture?hk.capture+' 截屏问 AI':''].filter(Boolean).join(' / ')+'）';
   }
   for(const id of ['storageWarning','pluginStorageWarning']) {
     $(id).textContent=state.storageWarning||'';
@@ -473,17 +484,7 @@ async function startJourney() {
   $('packs').onclick=openPlugins;
   $('checkUpdates').onclick=checkUpdates;
   $('packages').oncancel=event=>{if(changingPlugin) event.preventDefault();};
-  for(const btn of modes) btn.onclick=()=>{
-    const mode=btn.dataset.mode;
-    if(profile.mode===mode || !view?.plans?.[mode]) return;
-    // 路线随读档一起计算。点击立即展示，偏好按点击顺序写入。
-    profile.mode=mode;
-    renderPage();
-    publishGuide();
-    modeWrite=modeWrite.then(()=>api.mode(mode)).catch(()=>{
-      if(profile.mode===mode) $('modeSummary').append(' · 本次已切换，偏好保存失败。');
-    });
-  };
+  for(const btn of modes) btn.onclick=()=>switchMode(btn.dataset.mode);
   try {
     applyStartup(await api.startup());
     if(!game) openPlugins();

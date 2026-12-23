@@ -6,97 +6,170 @@
 <title>行迹 · 实时攻略</title>
 <style>/* guide.css */</style>
 </head>
-<body>
-<header><div class="top wrap">
-  <div class="brand"><canvas data-art="pad"></canvas>行迹</div>
-  <select id="game" aria-label="已安装的游戏" hidden></select>
-  <button id="packs" aria-haspopup="dialog" aria-controls="packages">插件中心</button>
-  <label class="search"><i aria-hidden="true"></i><input type="search" id="query" placeholder="搜索任务、人物、地点或奖励" aria-label="搜索全部攻略" autocomplete="off" spellcheck="false" enterkeyhint="search"><kbd> / </kbd></label>
-  <span id="status" role="status" title="每两秒检查存档变化">正在连接</span>
-  <button id="settings">AI 设置</button>
-  <button id="mini" class="primary" hidden>打开悬浮窗</button>
-  <button id="pin" aria-pressed="false" title="窗口置顶">置顶</button>
-</div></header>
-<main class="wrap">
-  <p id="storageWarning" role="alert" hidden></p>
-  <p id="notice" role="alert" hidden></p>
-  <div class="hero">
-    <canvas id="land" width="600" height="104" aria-hidden="true"></canvas>
-    <div class="heroText"><div id="chapter">正在读取存档</div><h1 id="place">行迹</h1><div id="stats"></div></div>
+<body class="atlasApp">
+  <!-- 全幅等高线地形画布（地图即界面） -->
+  <div id="atlasViewport" class="atlasViewport">
+    <div id="atlasStage" class="atlasStage">
+      <svg id="atlasSvg" class="atlasSvg" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true"></svg>
+      <div id="atlasPins" class="atlasPins"></div>
+    </div>
   </div>
-  <div class="savebar" id="saveTools" hidden>
-    <img id="thumb" alt="存档画面" hidden><span id="source"></span>
-    <button id="autoSave" title="自动匹配当前 Steam 用户的最新存档">自动读档</button>
-    <button id="changeSave" aria-expanded="false">切换存档</button>
-  </div>
-  <div id="slotTools" class="savebar" hidden>
-    <select id="slots" aria-label="存档槽位"><option value="">跟随最新存档</option></select>
-    <button id="browse">选择文件</button><button id="refresh" title="重新读取存档" aria-label="刷新">↻</button>
-  </div>
-  <section id="empty" hidden></section>
-  <nav id="nav" hidden aria-label="攻略分类">
-    <button data-page="home"><canvas data-art="compass"></canvas>全部条目<small></small></button>
-    <button data-page="tasks"><canvas data-art="scroll"></canvas>任务<small></small></button>
-    <button data-page="chests"><canvas data-art="chest"></canvas>宝箱<small></small></button>
-    <button data-page="relics"><canvas data-art="gem"></canvas>奇珍<small></small></button>
-    <button data-page="people">人物<small></small></button>
-    <button data-page="areas">区域<small></small></button>
-    <button data-page="route" hidden><canvas data-art="flag"></canvas>路线详情</button>
-    <button data-page="history" id="history">存档变化</button>
-  </nav>
-  <div id="filters" hidden>
-    <select id="area" aria-label="地区"></select><select id="kind" aria-label="任务类型"></select>
-    <select id="state" aria-label="进度"></select><button id="reset">清空筛选</button><span id="total"></span>
-  </div>
-  <div id="modes" hidden>
-    <button data-mode="balanced">推荐路线</button><button data-mode="collect">全收集</button>
-    <button data-mode="ending">完美结局</button><button data-mode="story">主线优先</button>
-  </div>
-  <div id="modeSummary" role="status" hidden></div>
-  <div id="content"></div>
-</main>
 
-<dialog id="config" aria-labelledby="configTitle">
-  <div class="sheetTop"><h2 id="configTitle">AI 设置</h2><button class="dismiss" aria-label="关闭设置">×</button></div>
-  <form id="keyForm">
-    <div class="titleBar"><label for="baseUrl">API 地址</label><button type="button" class="link" id="aiDefault">恢复 DeepSeek 默认值</button></div>
-    <input id="baseUrl" autocomplete="off" spellcheck="false" placeholder="粘贴基础地址或完整接口链接" maxlength="1024">
-    <label for="protocol">接口协议</label>
-    <select id="protocol">
-      <option value="chat">OpenAI · Chat Completions</option>
-      <option value="responses">OpenAI · Responses</option>
-    </select>
-    <label for="secret">API Key</label>
-    <input type="password" id="secret" autocomplete="off" placeholder="粘贴 API Key" maxlength="2048">
-    <div class="titleBar"><label id="modelLabel" for="modelId">模型</label><button type="button" class="link" id="getModels">获取模型</button></div>
-    <select id="modelList" aria-labelledby="modelLabel" hidden></select>
-    <input id="modelId" placeholder="手动输入模型 ID，或点击获取模型" autocomplete="off" spellcheck="false" maxlength="256">
-    <label><input id="autoAI" type="checkbox"> 在悬浮窗中自动解读路线变化</label>
-    <p>密钥由当前 Windows 账户加密保存。测试只发送「只回复 OK」。提问和自动解读会向所选服务发送进度摘要与相关攻略，追问还会附上最近四轮对话。</p>
-    <p id="aiStatus" role="status" aria-live="polite"></p>
-    <div class="keyActions">
-      <button type="button" id="clearKey">清除配置</button>
-      <button type="button" id="saveOnly">仅保存</button>
-      <button id="testKey" class="primary">测试并保存</button>
+  <!-- 左上：极轻地名与进度浮标 -->
+  <header class="glass atlasBadge">
+    <div class="badgeTop">
+      <span class="sealMark">行迹</span>
+      <select id="game" aria-label="已安装的游戏" hidden></select>
+      <span id="status" role="status" title="每两秒检查存档变化">正在连接</span>
     </div>
-  </form>
-</dialog>
-<dialog id="packages" aria-labelledby="pluginTitle">
-  <div class="sheetTop"><h2 id="pluginTitle">插件中心</h2><button class="dismiss" aria-label="关闭插件中心">×</button></div>
-  <div class="library">
-    <div class="titleBar">
-      <strong id="pluginCount"></strong>
-      <button class="primary" id="checkUpdates">检查更新</button>
+    <div class="badgeMain">
+      <div id="chapter" class="eyebrow">等待载入</div>
+      <h1 id="place" class="serif">行迹</h1>
+      <div id="stats" class="mono"></div>
     </div>
-    <p class="pluginSource">发布者 <strong>shouerlind</strong><span id="repository"></span></p>
-    <p class="pluginDisclosure">游戏插件包含可执行代码，安装后会在本机运行。</p>
-    <p id="pluginStorageWarning" role="alert" hidden></p>
-    <p id="modNote" role="status"></p>
-    <div id="choices"></div>
+  </header>
+
+  <!-- 右上：极简工具胶囊 -->
+  <div class="glass atlasTools">
+    <label class="atlasSearch">
+      <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.8 10.8 14 14"/></svg>
+      <input type="search" id="query" placeholder="搜索任务、人物或奖励" aria-label="搜索全部攻略" autocomplete="off" spellcheck="false" enterkeyhint="search">
+      <kbd>/</kbd>
+    </label>
+    <button id="changeSave" aria-expanded="false" hidden>存档</button>
+    <button id="packs" aria-haspopup="dialog" aria-controls="packages">插件</button>
+    <button id="settings">AI</button>
+    <button id="pin" aria-pressed="false" title="主窗口置顶">置顶</button>
+    <button id="mini" class="primary" hidden>HUD</button>
   </div>
-</dialog>
-<dialog id="sheet"><div class="sheetTop"><span id="breadcrumb"></span><button id="close" aria-label="关闭详情">×</button></div><article id="detail"></article></dialog>
-<script>/* pixel.js */</script>
+
+  <!-- 存档切换浮层卡片（点击右上「存档」展开） -->
+  <div id="savePopover" class="glass savePopover" hidden>
+    <div class="savePopHead">
+      <img id="thumb" alt="存档画面" hidden>
+      <div class="savePopInfo">
+        <div class="eyebrow">当前存档</div>
+        <div id="source" class="saveSource">浏览百科</div>
+      </div>
+      <button id="autoSave" class="subtle">自动读档</button>
+    </div>
+    <div id="slotTools" class="savePopRow">
+      <select id="slots" aria-label="存档槽位"><option value="">跟随最新存档</option></select>
+      <button id="browse">选择文件</button>
+      <button id="refresh" title="重新读取存档" aria-label="刷新">↻</button>
+    </div>
+  </div>
+
+  <!-- 顶部轻提示条（错误 / 写入权限警告） -->
+  <div class="toastStack">
+    <p id="storageWarning" role="alert" hidden></p>
+    <p id="notice" role="alert" hidden></p>
+  </div>
+
+  <!-- 右侧可收起「目标焦点抽屉」（地图探索态） -->
+  <aside id="atlasDrawer" class="glass atlasDrawer" hidden></aside>
+  <button id="reopenDrawer" class="glass reopenDrawer" hidden>‹ 展开焦点</button>
+
+  <!-- 左下：极简视图切换与地图控制浮岛 -->
+  <div class="bottomBar">
+    <nav id="nav" class="glass atlasDock" hidden aria-label="攻略视图">
+      <button data-page="map" id="navMap" hidden>地图探索</button>
+      <button data-page="route" hidden>路线脉络</button>
+      <button data-page="tasks">任务<small></small></button>
+      <button data-page="chests">宝箱<small></small></button>
+      <button data-page="relics">奇珍<small></small></button>
+      <button data-page="people">人物<small></small></button>
+      <button data-page="areas">区域<small></small></button>
+      <button data-page="home">全部<small></small></button>
+      <button data-page="history" id="history" hidden>变化</button>
+      <span class="dockSep" aria-hidden="true"></span>
+      <button id="spoilerBtn" class="spoilerBtn" aria-pressed="true" title="初见防剧透：默认折叠未到达的后续步骤">防剧透:开</button>
+    </nav>
+    <div id="mapControls" class="glass mapControls" hidden>
+      <button id="zoomOut" title="缩小">−</button>
+      <button id="zoomReset" title="居中回当前位置">◎</button>
+      <button id="zoomIn" title="放大">+</button>
+      <button id="toggleNpc" aria-pressed="true" title="显示或隐藏附近人物">人物</button>
+    </div>
+  </div>
+
+  <!-- 半透明百科 / 路线浮层大面板（非地图页或搜索时展示） -->
+  <section id="overlayPanel" class="glass overlayPanel" hidden>
+    <div class="overlayTop">
+      <div class="overlayTitle">
+        <button id="backToMap" class="subtle" hidden>← 返回地图</button>
+        <h2 id="overlayHeading" class="serif">游戏百科</h2>
+        <span id="total" class="mono muted"></span>
+      </div>
+      <div id="modes" class="modeGroup" hidden>
+        <button data-mode="balanced">推荐路线</button>
+        <button data-mode="collect">全收集</button>
+        <button data-mode="ending">完美结局</button>
+        <button data-mode="story">主线优先</button>
+      </div>
+      <div id="filters" class="filterGroup" hidden>
+        <select id="area" aria-label="地区"></select>
+        <select id="kind" aria-label="任务类型"></select>
+        <select id="state" aria-label="进度"></select>
+        <button id="reset" class="subtle">清空</button>
+      </div>
+    </div>
+    <div id="modeSummary" role="status" hidden></div>
+    <div id="overlayScroll" class="overlayScroll">
+      <section id="empty" hidden></section>
+      <div id="content"></div>
+    </div>
+  </section>
+
+  <!-- AI 设置弹窗 -->
+  <dialog id="config" aria-labelledby="configTitle">
+    <div class="sheetTop"><h2 id="configTitle" class="serif">AI 设置</h2><button class="dismiss" aria-label="关闭设置">×</button></div>
+    <form id="keyForm">
+      <div class="titleBar"><label for="baseUrl">API 地址</label><button type="button" class="link" id="aiDefault">恢复 DeepSeek 默认值</button></div>
+      <input id="baseUrl" autocomplete="off" spellcheck="false" placeholder="粘贴基础地址或完整接口链接" maxlength="1024">
+      <label for="protocol">接口协议</label>
+      <select id="protocol">
+        <option value="chat">OpenAI · Chat Completions</option>
+        <option value="responses">OpenAI · Responses</option>
+      </select>
+      <label for="secret">API Key</label>
+      <input type="password" id="secret" autocomplete="off" placeholder="粘贴 API Key" maxlength="2048">
+      <div class="titleBar"><label id="modelLabel" for="modelId">模型</label><button type="button" class="link" id="getModels">获取模型</button></div>
+      <select id="modelList" aria-labelledby="modelLabel" hidden></select>
+      <input id="modelId" placeholder="手动输入模型 ID，或点击获取模型" autocomplete="off" spellcheck="false" maxlength="256">
+      <label class="checkRow"><input id="autoAI" type="checkbox"> 在 HUD 中自动解读路线变化</label>
+      <p>密钥由当前 Windows 账户加密保存。测试只发送「只回复 OK」。截屏问 AI 需选择支持视觉理解的模型。</p>
+      <p id="aiStatus" role="status" aria-live="polite"></p>
+      <div class="keyActions">
+        <button type="button" id="clearKey">清除配置</button>
+        <button type="button" id="saveOnly">仅保存</button>
+        <button id="testKey" class="primary">测试并保存</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- 插件中心弹窗 -->
+  <dialog id="packages" aria-labelledby="pluginTitle">
+    <div class="sheetTop"><h2 id="pluginTitle" class="serif">插件中心</h2><button class="dismiss" aria-label="关闭插件中心">×</button></div>
+    <div class="library">
+      <div class="titleBar">
+        <strong id="pluginCount"></strong>
+        <button class="primary" id="checkUpdates">检查更新</button>
+      </div>
+      <p class="pluginSource">发布者 <strong>shouerlind</strong><span id="repository"></span></p>
+      <p class="pluginDisclosure">游戏插件包含可执行代码，安装后会在本机运行。</p>
+      <p id="pluginStorageWarning" role="alert" hidden></p>
+      <p id="modNote" role="status"></p>
+      <div id="choices"></div>
+    </div>
+  </dialog>
+
+  <!-- 条目详情抽屉/弹窗 -->
+  <dialog id="sheet">
+    <div class="sheetTop"><span id="breadcrumb"></span><button id="close" aria-label="关闭详情">×</button></div>
+    <article id="detail"></article>
+  </dialog>
+
 <script>/* guide.js */</script>
 <script>/* journey.js */</script>
 </body>
