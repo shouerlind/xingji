@@ -63,7 +63,7 @@ def connection(key=None, settings=None, *, require_model=True):
     return service, key
 
 
-def request(service, key, path, payload=None):
+def request(service, key, path, payload=None, *, has_image=False):
     url = urlsplit(service['base_url'])
     transport = http.client.HTTPSConnection if url.scheme == 'https' else http.client.HTTPConnection
     headers = {'Accept': 'application/json'}
@@ -73,20 +73,20 @@ def request(service, key, path, payload=None):
     if payload is not None:
         headers['Content-Type'] = 'application/json'
         body = json.dumps(payload, ensure_ascii=False).encode()
-    conn = transport(url.hostname, url.port, timeout=90 if body else 12)
+    conn = transport(url.hostname, url.port, timeout=110 if has_image else (90 if body else 12))
     try:
         root = url.path.removesuffix(ENDPOINTS[service['protocol']])
         conn.request('POST' if body else 'GET', root + path, body, headers)
         response = conn.getresponse()
         if response.status != 200:
             reasons = {
-                400: '请核对模型 ID 和接口协议。',
+                400: '当前模型可能不支持图片理解，可换用视觉模型或取消附图后重试。' if has_image else '请核对模型 ID 和接口协议。',
                 401: '请检查此地址对应的 API Key。',
                 402: '请检查账户余额。',
                 403: '请检查密钥和模型访问权限。',
                 404: '请核对 API 地址、协议和模型 ID。',
                 405: '请检查 API 地址和协议。',
-                422: '请检查模型是否支持当前协议。',
+                422: '当前模型可能不支持图片输入或当前协议，可切换模型或取消附图后重试。' if has_image else '请检查模型是否支持当前协议。',
                 429: '请检查请求频率或可用额度。',
             }
             reason = reasons.get(response.status, '请检查服务状态后重试。')
@@ -118,21 +118,35 @@ def models(key, settings):
     raise ValueError('未获取到模型列表，请手动填写模型 ID。')
 
 
-def complete(service, key, prompt, system=''):
+def complete(service, key, prompt, system='', image_url=''):
     protocol = service['protocol']
     payload = {'model': service['model']}
     if protocol == 'responses':
-        payload.update(input=prompt, store=False)
+        if image_url:
+            content = [
+                {'type': 'input_text', 'text': prompt},
+                {'type': 'input_image', 'image_url': image_url},
+            ]
+            payload.update(input=[{'role': 'user', 'content': content}], store=False)
+        else:
+            payload.update(input=prompt, store=False)
         if system:
             payload['instructions'] = system
     else:
-        messages = [{'role': 'user', 'content': prompt}]
+        if image_url:
+            user_content = [
+                {'type': 'text', 'text': prompt},
+                {'type': 'image_url', 'image_url': {'url': image_url}},
+            ]
+        else:
+            user_content = prompt
+        messages = [{'role': 'user', 'content': user_content}]
         if system:
             messages.insert(0, {'role': 'system', 'content': system})
         payload['messages'] = messages
-        if service == DEEPSEEK:
+        if service == DEEPSEEK and not image_url:
             payload.update(thinking={'type': 'disabled'}, max_tokens=550 if system else 8, temperature=0.2)
-    data = request(service, key, ENDPOINTS[protocol], payload)
+    data = request(service, key, ENDPOINTS[protocol], payload, has_image=bool(image_url))
     try:
         if protocol == 'responses':
             text = data.get('output_text') or '\n'.join(

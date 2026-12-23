@@ -10,17 +10,43 @@
     <select id="goal" aria-label="游玩目标" hidden></select>
   </div>
   <div id="guideScroll">
-    <button id="saved" title="在主窗口切换存档"></button>
+    <div class="savedRow">
+      <button id="saved" title="在主窗口切换存档"></button>
+      <span id="hotkeyHint" class="hotkeyHint" hidden></span>
+    </div>
     <section id="step" class="feature" hidden></section>
+    <details id="radarBox" class="radarBox" open hidden>
+      <summary>
+        <span>方位雷达</span>
+        <small id="radarMeta"></small>
+      </summary>
+      <div id="radarPlane" class="radarPlane" aria-label="相对方位雷达"></div>
+      <div id="radarFocus" class="radarFocus"></div>
+    </details>
     <div id="warnings"></div>
     <p id="explanation" hidden></p>
     <div id="conversation" role="log" aria-live="polite"></div>
   </div>
   <div id="chatControls">
+    <div id="shotBox" class="shotBox" hidden>
+      <img id="shotPreview" alt="已截取的游戏画面">
+      <div class="shotInfo">
+        <div class="shotHead">
+          <strong id="shotSource">游戏画面</strong>
+          <button type="button" id="clearShot" class="link" title="取消附图">× 移除</button>
+        </div>
+        <div class="shotChips">
+          <button type="button" class="chip" data-quick="看我当前游戏画面，目标该往哪边走？">看图指路</button>
+          <button type="button" class="chip" data-quick="看我当前画面里的对话或事件，有没有容易错过或影响成就的选项？请防剧透提醒。">防剧透看选项</button>
+        </div>
+      </div>
+    </div>
     <div class="titleBar">
       <button id="setup" class="link">AI 设置</button>
+      <button id="snap" class="link" title="截取当前游戏窗口画面 (Alt+S)">📷 截屏</button>
+      <button id="webToggle" class="link webToggle" aria-pressed="false" title="开启后联网检索公开攻略（标为待核实）">🌐 联网</button>
       <button id="explain" class="link" hidden>解读这一步</button>
-      <button id="forget" class="link" hidden>清空对话</button>
+      <button id="forget" class="link" hidden>清空</button>
     </div>
     <form id="ask" class="ask"><input id="prompt" maxlength="300" placeholder="向 AI 提问…" aria-label="向 AI 提问" autocomplete="off"><button class="primary" id="send">发送</button></form>
     <p id="feedback" role="status"></p>

@@ -1,2 +1,4 @@
 pywebview>=6.1,<7
 cryptography>=42
+Pillow>=10
+mss>=9

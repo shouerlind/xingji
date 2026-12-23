@@ -109,3 +109,45 @@ class AiSettingsTest(unittest.TestCase):
         self.assertNotIn('another-key', json.dumps(self.guide.startup()))
         self.guide.configure_ai('', False)
         self.assertFalse(app.Guide().startup()['ai'])
+
+    def test_vision_and_web_ask_plus_logs_gap_cleanly(self):
+        self.reply(self.local, {'output': [{'type': 'message', 'content': [
+            {'type': 'output_text', 'text': '看画面你在红毯木阶下，往左侧围栏走。'}]}]})
+        self.guide.configure_ai('', False, self.settings)
+        self.guide._plugins.active = self.guide._book_key = 'sample'
+        self.guide._plugins.installed['sample'] = {'name': '逸剑风云决'}
+        self.guide._book = {'tasks': []}
+        self.guide._shots['shot1'] = {
+            'id': 'shot1', 'dataUrl': 'data:image/jpeg;base64,AAAA', 'source': '测试画面',
+        }
+        fake_hits = [{'title': '逸剑无名岛攻略', 'snippet': '擂台左后侧箱子在低处', 'url': 'https://example.org/g1'}]
+        with patch('web_search.search', return_value=fake_hits):
+            res = self.guide.ask_plus('找不到箱子', '', 'collect', [], 'sample', 'shot1', True)
+        self.assertTrue(res['usedImage'])
+        self.assertTrue(res['usedWeb'])
+        self.assertEqual(res['webCount'], 1)
+        self.assertTrue(res['loggedGap'])
+        self.assertEqual(res['gapCount'], 1)
+        body = json.loads(self.local.request.call_args.args[2])
+        self.assertEqual(body['input'][0]['content'][1]['type'], 'input_image')
+        self.assertEqual(body['input'][0]['content'][1]['image_url'], 'data:image/jpeg;base64,AAAA')
+        gaps_path = preferences.ROOT / 'gaps.jsonl'
+        self.assertTrue(gaps_path.is_file())
+        logged = json.loads(gaps_path.read_text(encoding='utf-8').splitlines()[0])
+        self.assertEqual(logged['question'], '找不到箱子')
+        self.assertNotIn('AAAA', gaps_path.read_text(encoding='utf-8'))
+
+    def test_chat_protocol_vision_payload(self):
+        chat_cfg = {'base_url': 'http://127.0.0.1:8080/v1', 'protocol': 'chat', 'model': 'vision/test'}
+        self.reply(self.local, {'choices': [{'message': {'content': '往右走'}}]})
+        self.guide.configure_ai('', False, chat_cfg)
+        self.guide._plugins.active = self.guide._book_key = 'sample'
+        self.guide._plugins.installed['sample'] = {'name': 'Sample'}
+        self.guide._book = {'tasks': []}
+        self.guide._shots['s2'] = {'id': 's2', 'dataUrl': 'data:image/jpeg;base64,BBBB'}
+        res = self.guide.ask_plus('', '', 'balanced', [], 'sample', 's2', False)
+        self.assertEqual(res['answer'], '往右走')
+        body = json.loads(self.local.request.call_args.args[2])
+        user_msg = [m for m in body['messages'] if m['role'] == 'user'][0]
+        self.assertEqual(user_msg['content'][1]['type'], 'image_url')
+        self.assertEqual(user_msg['content'][1]['image_url']['url'], 'data:image/jpeg;base64,BBBB')

@@ -16,7 +16,8 @@ ASSETS = ('guide.html', 'guide.css', 'pixel.js', 'guide.js', 'journey.js',
 ARCHIVE = 'Xingji-Windows-x64.zip'
 # 这些依赖由动态安装的 ZIP 游戏插件导入，静态扫描无法解析。
 IMPORTS = ('argparse', 'base64', 'importlib.resources', 'json', 'os', 'pathlib',
-           'struct', 'winreg', 'zipfile', 'zipimport', 'zlib', 'webview.platforms.edgechromium')
+           'struct', 'winreg', 'zipfile', 'zipimport', 'zlib',
+           'PIL.Image', 'mss', 'webview.platforms.edgechromium')
 
 
 def freeze(temp: Path) -> Path:

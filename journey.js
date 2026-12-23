@@ -112,6 +112,7 @@ function planHome() {
 function publishGuide() {
   const plan=activePlan();
   const step=plan?.actions?.[0];
+  const stepRow=step ? rowByKey(step.key) : null;
   const person=step && peopleIn(step.title+' '+step.text,step.area)[0];
   const modeNames=Array.from(modes).filter(btn=>view?.plans?.[btn.dataset.mode])
     .map(btn=>({id:btn.dataset.mode,name:btn.textContent}));
@@ -120,7 +121,11 @@ function publishGuide() {
     mode:profile.mode, modes:modeNames, ai:profile.ai, auto:profile.auto, aiRevision:profile.aiRevision,
     revision, location:view?.location, slot:view?.name, book:!!rows.length, canRead,
     notice:$('notice').textContent, status:$('status').textContent,
-    source:$('source').textContent, step, person, alternate:step && rowByKey(step.key)?.alternate,
+    source:$('source').textContent, step, person,
+    alternate:stepRow?.alternate,
+    verified:typeof stepRow?.verified==='boolean'?stepRow.verified:null,
+    radar:view?.journal?.radar||null,
+    hotkeys:profile.hotkeys||{},
     risks:plan?.risks||[], dlc:plan?.dlc,
     goal:plan?.goal, tips:view?.tips||[], warning:step?.warning
   };
@@ -295,6 +300,10 @@ function selectGame(id) {
 function applyStartup(state, preferred=state.game) {
   profile=state;
   $('settings').textContent=verified?'AI 已连接':profile.ai?'AI 已配置':'AI 设置';
+  const hk=state.hotkeys||{};
+  if(hk.toggle || hk.capture) {
+    $('mini').title='随玩悬浮窗（'+[hk.toggle?hk.toggle+' 显隐':'',hk.capture?hk.capture+' 截屏问 AI':''].filter(Boolean).join(' / ')+'）';
+  }
   for(const id of ['storageWarning','pluginStorageWarning']) {
     $(id).textContent=state.storageWarning||'';
     $(id).hidden=!state.storageWarning;

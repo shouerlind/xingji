@@ -7,12 +7,17 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from threading import Lock
+import uuid
 
 import advisor
 import ai_client
+import gap_log
 import guide_modules
+import hotkeys
 import preferences
 import save_finder
+import screen_capture
+import web_search
 
 
 @dataclass(frozen=True)
@@ -112,7 +117,12 @@ class Guide:
         self._chosen = preferences.read("game.json", "")
         self._main = None
         self._companion = None
+        self._companion_visible = False
         self._companion_state = {}
+        self._shots = {}
+        self._pending_shot = None
+        self._hotkeys = hotkeys.GlobalHotkeys(self.toggle_companion, self.capture_to_companion)
+        self._hotkey_bindings = {}
         self._book = {}
         self._book_key = ''
         self._mode = preferences.read('mode.json', 'balanced')
@@ -129,6 +139,7 @@ class Guide:
     def _state(self, key):
         return {'game': key, 'games': list(self._plugins.installed.values()), 'mode': self._mode,
                 'storageWarning': self._storage_warning,
+                'hotkeys': dict(self._hotkey_bindings), 'gapCount': gap_log.count(),
                 'catalog': self._plugins.listing(), **self.ai_state()}
 
     def ai_state(self):
@@ -205,9 +216,9 @@ class Guide:
                 if not self._storage_warning:
                     self._storage_warning = '本次选择已生效，但无法保存上次使用的游戏。'
 
-    def ask(self, question, revision, mode, history=None, game=None):
-        question=question.strip()
-        if len(question)>300:
+    def _prepare_ask(self, question, revision, mode, game=None, *, allow_empty=False):
+        question = (question or '').strip()
+        if len(question) > 300:
             raise ValueError('请将问题控制在 300 字以内。')
         with self._lock:
             key = self._plugins.active
@@ -216,13 +227,107 @@ class Guide:
                 raise ValueError('游戏或路线已更换，请重新提问。')
             if revision and (not saved or revision != saved.token(key)):
                 raise ValueError('进度已更新，请按最新路线重试。')
-            if not revision and not (question and self._book_key == key and self._book):
+            if not revision and not ((question or allow_empty) and self._book_key == key and self._book):
                 raise ValueError('请先加载游戏百科或存档。')
             progress = dict(saved.progress) if revision else {'game_name': self._plugins.installed[key]['name']}
             if key == self._book_key:
                 progress['encyclopedia'] = self._book
             plan = progress.get('plans', {}).get(mode, {})
+        return key, question, progress, plan
+
+    def ask(self, question, revision, mode, history=None, game=None):
+        _, question, progress, plan = self._prepare_ask(question, revision, mode, game)
         return self._advisor.answer(progress, mode, plan, question, history)
+
+    def ask_plus(self, question, revision, mode, history=None, game=None, shot_id='', use_web=False):
+        shot = self._shots.get(shot_id) if shot_id else None
+        if shot_id and not shot:
+            raise ValueError('截图已失效，请重新截屏。')
+        image_url = shot['dataUrl'] if shot else ''
+        key, question, progress, plan = self._prepare_ask(
+            question, revision, mode, game, allow_empty=bool(image_url)
+        )
+        effective_question = question or (
+            '结合这张游戏画面和当前进度，告诉我现在该怎么走或注意什么。' if image_url else ''
+        )
+        first = next(iter(plan.get('actions', [])), {})
+        target = first.get('title', '')
+        web_results = []
+        if use_web and effective_question:
+            query = web_search.build_query(
+                progress.get('game_name', ''), progress.get('location', ''), target, effective_question
+            )
+            web_results = web_search.search(query, limit=5)
+        answer = self._advisor.answer(
+            progress, mode, plan, effective_question, history,
+            image_url=image_url, web_results=web_results,
+        )
+        logged = False
+        if gap_log.should_auto_log(effective_question, used_image=bool(image_url), used_web=bool(use_web)):
+            radar = (progress.get('journal') or {}).get('radar') or {}
+            logged = gap_log.record(
+                game=key, location=progress.get('location', ''), mode=mode, target=target,
+                question=effective_question, answer=answer, player=radar.get('player'),
+                used_image=bool(image_url), used_web=bool(use_web), sources=web_results, manual=False,
+            )
+        return {
+            'answer': answer,
+            'sources': web_results,
+            'loggedGap': logged,
+            'usedImage': bool(image_url),
+            'usedWeb': bool(use_web),
+            'webCount': len(web_results),
+            'gapCount': gap_log.count(),
+        }
+
+    def capture_screen(self, hide_companion=True):
+        with self._lock:
+            key = self._plugins.active or self._chosen
+            game = self._plugins.installed.get(key) or {}
+        companion = self._companion
+        hid = False
+        if hide_companion and companion and self._companion_visible and not companion.events.closing.is_set():
+            try:
+                companion.hide()
+                hid = True
+                time.sleep(0.14)
+            except Exception:
+                hid = False
+        try:
+            shot = screen_capture.capture(game.get('process', ''), game.get('name', ''))
+        finally:
+            if hid and companion and not companion.events.closing.is_set():
+                try:
+                    companion.show()
+                except Exception:
+                    pass
+        shot_id = uuid.uuid4().hex[:12]
+        shot['id'] = shot_id
+        self._shots[shot_id] = shot
+        if len(self._shots) > 6:
+            self._shots.pop(next(iter(self._shots)))
+        return shot
+
+    def consume_pending_shot(self):
+        shot = self._pending_shot
+        self._pending_shot = None
+        return shot
+
+    def log_gap(self, question, answer, game='', location='', mode='', target='', sources=None):
+        with self._lock:
+            key = game or self._plugins.active or self._chosen
+            saved = self._previous.get(key)
+            radar = (saved.progress.get('journal') or {}).get('radar') or {} if saved else {}
+            loc = location or (saved.progress.get('location', '') if saved else '')
+        ok = gap_log.record(
+            game=key, location=loc, mode=mode or self._mode, target=target,
+            question=question, answer=answer, player=radar.get('player'),
+            sources=sources, manual=True,
+        )
+        return {'ok': ok, 'gapCount': gap_log.count()}
+
+    def hotkey_state(self):
+        return dict(self._hotkey_bindings)
 
     def mode(self, mode):
         if mode not in preferences.MODES:
@@ -237,15 +342,18 @@ class Guide:
         if self._companion:
             self._companion.restore()
             self._companion.show()
+            self._companion_visible = True
             return
         window = webview.create_window('行迹 · 随玩向导', html=page_html('companion'), js_api=self,
-                                       width=416, height=556, min_size=(344, 320), on_top=True,
+                                       width=428, height=620, min_size=(348, 340), on_top=True,
                                        text_select=True, background_color='#0d111c')
         self._companion = window
+        self._companion_visible = True
 
         def closed():
             if self._companion is window:
                 self._companion = None
+                self._companion_visible = False
                 main = self._main
                 if main and not main.events.closing.is_set():
                     main.run_js('companionClosed()')
@@ -253,7 +361,43 @@ class Guide:
         # closing 在窗口线程同步执行，等窗口退出后再通知百科，避免阻塞下一次切换。
         window.events.closed += closed
 
+    def toggle_companion(self):
+        window = self._companion
+        if window and not window.events.closing.is_set():
+            if self._companion_visible:
+                window.hide()
+                self._companion_visible = False
+            else:
+                window.restore()
+                window.show()
+                self._companion_visible = True
+            return
+        main = self._main
+        if main and not main.events.closing.is_set():
+            main.run_js('showCompanion()')
+        else:
+            self.show_companion()
+
+    def capture_to_companion(self):
+        shot = self.capture_screen(hide_companion=True)
+        self._pending_shot = shot
+        window = self._companion
+        if window and not window.events.closing.is_set():
+            window.restore()
+            window.show()
+            self._companion_visible = True
+            if window.events.loaded.is_set():
+                self._pending_shot = None
+                window.run_js('attachShot(' + json.dumps(shot) + ')')
+            return
+        main = self._main
+        if main and not main.events.closing.is_set():
+            main.run_js('showCompanion()')
+        else:
+            self.show_companion()
+
     def _close_windows(self):
+        self._hotkeys.stop()
         self._main = None
         window = self._companion
         if window and not window.events.closing.is_set() and not window.events.closed.is_set():
@@ -409,6 +553,7 @@ def main():
                                    width=1190, height=830, min_size=(360, 235),
                                    text_select=True, background_color='#0d111c')
     guide._main = window
+    guide._hotkey_bindings = guide._hotkeys.start()
     window.events.closed += guide._close_windows
     webview.start(gui='edgechromium')
 

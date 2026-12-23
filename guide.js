@@ -172,6 +172,14 @@ function chestMap(row) {
   diagram.append(el('h3',(row.scene || row.area)+' · 宝箱相对位置'));
   const plane=el('div','','map');
   const labels=el('div','','mapLabels');
+  const pxy=view?.location===row.area ? view?.journal?.radar?.playerXY : null;
+  if(pxy && Number.isFinite(pxy.x) && Number.isFinite(pxy.y)) {
+    const you=el('span','你','point playerDot');
+    you.style.left=Math.max(5,Math.min(95,pxy.x))+'%';
+    you.style.top=Math.max(11,Math.min(89,pxy.y))+'%';
+    you.title='存档位置';
+    plane.append(you);
+  }
   others.forEach((chest,index)=>{
     const go=()=>detail(chest);
     const n=String(index+1);
@@ -231,9 +239,12 @@ function detail(row,refresh=false) {
       body.append(list);
     }
   } else {
+    section('相对存档方位',row.bearing);
     section(row.group==='people'?'出现条件':row.group==='relics'?'收集与交付':'前置条件',row.condition);
-    section(row.group==='relics'?'获取路线':'位置与走法',row.route);
+    const routeLabel=row.group==='relics'?'获取路线':row.verified===false?'参考路标（待实测）':'位置与走法';
+    section(routeLabel,row.route);
     section('换个参照物',row.alternate);
+    if(row.verified===false) body.append(el('p','坐标方位来自游戏数据；文字路标尚未实测，若现场对不上可在悬浮窗看方位雷达或按 Alt+S 截屏问 AI。','muted'));
     if(row.group==='relics') personLinks(body,row.condition,'雾岛');
     if(row.group==='chests') {
       section('奖励',row.reward);
