@@ -154,16 +154,45 @@ def _set_window_topmost(hwnd: int, enabled: bool):
     return bool(user32.SetWindowPos(ctypes.c_void_p(hwnd), insert_after, 0, 0, 0, 0, flags))
 
 
-def _screen_size():
+class _RECT(ctypes.Structure):
+    _fields_ = [('left', ctypes.c_long), ('top', ctypes.c_long),
+                ('right', ctypes.c_long), ('bottom', ctypes.c_long)]
+
+
+def _work_area():
     if os.name == 'nt':
         try:
-            user32 = ctypes.windll.user32
-            w, h = int(user32.GetSystemMetrics(0)), int(user32.GetSystemMetrics(1))
-            if w > 400 and h > 300:
-                return w, h
+            rc = _RECT()
+            if ctypes.windll.user32.SystemParametersInfoW(0x0030, 0, ctypes.byref(rc), 0):
+                if rc.right - rc.left > 400 and rc.bottom - rc.top > 300:
+                    return rc.left, rc.top, rc.right, rc.bottom
         except Exception:
             pass
-    return 1920, 1080
+    return 0, 0, 1920, 1080
+
+
+def _place_hud_top_right(hwnd: int, *, force: bool = False):
+    """按物理工作区把 HUD 停靠在屏幕右上角，避免高 DPI 下 pywebview 坐标放大导致窗口飞出屏幕外。"""
+    if os.name != 'nt' or not hwnd:
+        return False
+    user32 = ctypes.windll.user32
+    rc = _RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rc)):
+        return False
+    w, h = max(300, rc.right - rc.left), max(150, rc.bottom - rc.top)
+    wl, wt, wr, wb = _work_area()
+    offscreen = rc.right < wl + 80 or rc.left > wr - 80 or rc.bottom < wt + 60 or rc.top > wb - 60
+    if not force and not offscreen:
+        return False
+    nx = max(wl + 16, wr - w - 24)
+    ny = max(wt + 16, wt + 24)
+    user32.SetWindowPos.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+    ]
+    user32.SetWindowPos.restype = ctypes.c_int
+    flags = _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_ASYNCWINDOWPOS
+    return bool(user32.SetWindowPos(ctypes.c_void_p(hwnd), ctypes.c_void_p(_HWND_TOPMOST), nx, ny, 0, 0, flags))
 
 
 class Guide:
@@ -480,14 +509,15 @@ class Guide:
             hwnd = self._companion_hwnd or _window_hwnd(self._companion, '行迹 · 随玩 HUD')
             if hwnd:
                 self._companion_hwnd = hwnd
+                _place_hud_top_right(hwnd, force=False)
+                _set_window_topmost(hwnd, True)
                 _set_window_opacity(hwnd, self._hud_opacity)
             return
         w, h = (364, 240) if self._hud_compact else (416, 624)
-        sw, _ = _screen_size()
-        x = max(16, sw - w - 24)
+        # 不向 create_window 传 x/y，避免高 DPI 下被 pywebview 二次放大到屏幕之外；加载后按真实工作区停靠右上角。
         window = webview.create_window(
             '行迹 · 随玩 HUD', html=page_html('companion'), js_api=self,
-            width=w, height=h, x=x, y=28, min_size=(316, 152),
+            width=w, height=h, min_size=(316, 152),
             frameless=True, easy_drag=False, shadow=True, on_top=True,
             text_select=True, background_color='#0b1115',
         )
@@ -497,7 +527,9 @@ class Guide:
 
         def on_loaded():
             self._companion_hwnd = _window_hwnd(window, '行迹 · 随玩 HUD')
+            _place_hud_top_right(self._companion_hwnd, force=True)
             _set_window_opacity(self._companion_hwnd, self._hud_opacity)
+            app_log.info('hud', f'loaded hwnd={self._companion_hwnd}')
 
         def closed():
             if self._companion is window:

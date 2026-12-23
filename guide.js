@@ -649,10 +649,12 @@ function renderPage() {
   // 地图探索态：隐藏百科浮层，把全屏画布交给地图！
   if (page === 'map' && hasRadar()) {
     overlay.hidden = true;
+    document.body.classList.remove('overlayOpen');
     return;
   }
 
   overlay.hidden = false;
+  document.body.classList.add('overlayOpen');
   $('backToMap').hidden = !hasRadar();
   $('overlayHeading').textContent = pageTitles[page] || '游戏百科';
 

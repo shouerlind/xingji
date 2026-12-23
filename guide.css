@@ -507,10 +507,24 @@ kbd {
 .mapControls #toggleNpc { font-family: inherit; font-size: 12px; font-weight: 500; color: var(--muted); }
 .mapControls #toggleNpc[aria-pressed=true] { color: #9ddbe6; background: rgba(126, 196, 207, 0.12); }
 
-/* 半透明百科/路线浮层面板 */
+/* 半透明百科/路线浮层面板（展开时左上浮标自动折叠为单行，绝不遮挡标题） */
+.atlasApp.overlayOpen .atlasBadge {
+  padding: 5px 12px;
+  min-width: 0;
+  height: 42px;
+  display: flex;
+  align-items: center;
+}
+.atlasApp.overlayOpen .badgeTop {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.atlasApp.overlayOpen .badgeMain {
+  display: none;
+}
 .overlayPanel {
   position: fixed;
-  top: 128px;
+  top: 68px;
   left: 16px;
   right: 16px;
   bottom: 72px;
@@ -957,5 +971,5 @@ article footer { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(
   .atlasDrawer { width: min(300px, calc(100vw - 32px)); }
   .atlasTools { top: auto; bottom: 64px; right: 16px; }
   .columns { grid-template-columns: 1fr; }
-  .overlayPanel { top: 124px; bottom: 112px; }
+  .overlayPanel { top: 68px; bottom: 112px; }
 }
