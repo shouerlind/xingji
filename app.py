@@ -159,6 +159,32 @@ class _RECT(ctypes.Structure):
                 ('right', ctypes.c_long), ('bottom', ctypes.c_long)]
 
 
+class _POINT(ctypes.Structure):
+    _fields_ = [('x', ctypes.c_long), ('y', ctypes.c_long)]
+
+
+def _cursor_pos():
+    if os.name == 'nt':
+        pt = _POINT()
+        if ctypes.windll.user32.GetCursorPos(ctypes.byref(pt)):
+            return int(pt.x), int(pt.y)
+    return 0, 0
+
+
+def _move_window_async(hwnd: int, x: int, y: int):
+    if os.name != 'nt' or not hwnd:
+        return False
+    user32 = ctypes.windll.user32
+    user32.SetWindowPos.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+    ]
+    user32.SetWindowPos.restype = ctypes.c_int
+    # SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+    flags = _SWP_NOSIZE | 0x0004 | _SWP_NOACTIVATE | _SWP_ASYNCWINDOWPOS
+    return bool(user32.SetWindowPos(ctypes.c_void_p(hwnd), None, int(x), int(y), 0, 0, flags))
+
+
 def _work_area():
     if os.name == 'nt':
         try:
@@ -214,6 +240,7 @@ class Guide:
         self._companion = None
         self._companion_hwnd = 0
         self._companion_visible = False
+        self._drag_origin = None
         self._companion_state = {}
         self._shots = {}
         self._pending_shot = None
@@ -485,8 +512,44 @@ class Guide:
             _set_window_opacity(hwnd, self._hud_opacity)
         return self._hud_opacity
 
+    def hud_drag_begin(self):
+        hwnd = self._companion_hwnd or _window_hwnd(self._companion, '行迹 · 随玩 HUD')
+        if not hwnd or os.name != 'nt':
+            self._drag_origin = None
+            return False
+        self._companion_hwnd = hwnd
+        rc = _RECT()
+        if not ctypes.windll.user32.GetWindowRect(hwnd, ctypes.byref(rc)):
+            self._drag_origin = None
+            return False
+        cx, cy = _cursor_pos()
+        self._drag_origin = (hwnd, int(rc.left), int(rc.top), cx, cy)
+        return True
+
+    def hud_drag_step(self):
+        origin = self._drag_origin
+        if not origin:
+            return False
+        hwnd, wx0, wy0, cx0, cy0 = origin
+        cx, cy = _cursor_pos()
+        return _move_window_async(hwnd, wx0 + (cx - cx0), wy0 + (cy - cy0))
+
+    def hud_drag_end(self):
+        self._drag_origin = None
+        return True
+
+    def _notify_hud_visible(self, visible: bool):
+        main = self._main
+        if main and not main.events.closing.is_set():
+            try:
+                main.run_js(f'companionVisible({"true" if visible else "false"})')
+            except Exception:
+                pass
+
     def close_companion(self):
         app_log.info('hud', 'close_companion')
+        self._companion_visible = False
+        self._notify_hud_visible(False)
         window = self._companion
         if window and not window.events.closing.is_set() and not window.events.closed.is_set():
             from threading import Timer
@@ -506,6 +569,7 @@ class Guide:
             self._companion.restore()
             self._companion.show()
             self._companion_visible = True
+            self._notify_hud_visible(True)
             hwnd = self._companion_hwnd or _window_hwnd(self._companion, '行迹 · 随玩 HUD')
             if hwnd:
                 self._companion_hwnd = hwnd
@@ -524,6 +588,7 @@ class Guide:
         self._companion = window
         self._companion_hwnd = 0
         self._companion_visible = True
+        self._notify_hud_visible(True)
 
         def on_loaded():
             self._companion_hwnd = _window_hwnd(window, '行迹 · 随玩 HUD')
@@ -550,16 +615,27 @@ class Guide:
             if self._companion_visible:
                 window.hide()
                 self._companion_visible = False
+                self._notify_hud_visible(False)
+                app_log.info('hud', 'toggle -> hidden')
             else:
                 window.restore()
                 window.show()
                 self._companion_visible = True
-            return
+                self._notify_hud_visible(True)
+                hwnd = self._companion_hwnd or _window_hwnd(window, '行迹 · 随玩 HUD')
+                if hwnd:
+                    self._companion_hwnd = hwnd
+                    _place_hud_top_right(hwnd, force=False)
+                    _set_window_topmost(hwnd, True)
+                    _set_window_opacity(hwnd, self._hud_opacity)
+                app_log.info('hud', 'toggle -> shown')
+            return self._companion_visible
         main = self._main
         if main and not main.events.closing.is_set():
             main.run_js('showCompanion()')
         else:
             self.show_companion()
+        return True
 
     def capture_to_companion(self):
         shot = self.capture_screen(hide_companion=True)

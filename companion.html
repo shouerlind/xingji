@@ -5,8 +5,9 @@
 </head>
 <body class="hudBody">
   <!-- 无框拖拽顶栏 -->
-  <div class="hudBar">
-    <div class="hudDrag pywebview-drag-region" title="按住此处拖动 HUD">
+  <div class="hudBar" id="hudBar">
+    <div class="hudDrag" id="hudDrag" title="按住此处自由拖动 HUD">
+      <span class="hudGrip" aria-hidden="true">⋮⋮</span>
       <span class="hudDot" id="liveDot"></span>
       <strong id="location" class="hudLoc">随玩 HUD</strong>
     </div>

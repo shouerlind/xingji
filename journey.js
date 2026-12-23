@@ -144,9 +144,13 @@ function publishGuide() {
   };
   return api.update_companion(state);
 }
+function companionVisible(visible) {
+  companionOpen=Boolean(visible);
+  $('mini').textContent=companionOpen?'HUD · 开':'HUD';
+  $('mini').setAttribute('aria-pressed',String(companionOpen));
+}
 function companionClosed() {
-  companionOpen=false;
-  $('mini').textContent='HUD';
+  companionVisible(false);
 }
 async function showCompanion() {
   $('mini').disabled=true;
@@ -154,8 +158,16 @@ async function showCompanion() {
     if(canRead && !following) switchSave();
     await publishGuide();
     await api.show_companion();
-    companionOpen=true;
-    $('mini').textContent='HUD · 开';
+    companionVisible(true);
+  } catch(error) {message(error.message);}
+  finally {$('mini').disabled=false;}
+}
+async function toggleCompanion() {
+  if(!companionOpen) return showCompanion();
+  $('mini').disabled=true;
+  try {
+    const visible=await api.toggle_companion();
+    companionVisible(visible);
   } catch(error) {message(error.message);}
   finally {$('mini').disabled=false;}
 }
@@ -448,7 +460,7 @@ async function startJourney() {
     selected[game]='';
     switchSave(!following || !Object.keys(book).length);
   };
-  $('mini').onclick=showCompanion;
+  $('mini').onclick=toggleCompanion;
   $('settings').onclick=openSettings;
   $('config').onclose=()=>{
     settingsRequest++;

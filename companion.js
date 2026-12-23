@@ -414,8 +414,46 @@ window.addEventListener('error', e => {
 window.addEventListener('unhandledrejection', e => {
   if (api && api.report_js_error) api.report_js_error('hud', String(e.reason || 'rejection'));
 });
+function bindHudDrag() {
+  const bar = $('hudBar');
+  if (!bar) return;
+  let dragging = false, stepping = false, queued = false;
+
+  async function pump() {
+    if (!dragging) return;
+    if (stepping) { queued = true; return; }
+    stepping = true;
+    try { await api.hud_drag_step(); } catch {}
+    stepping = false;
+    if (queued && dragging) {
+      queued = false;
+      requestAnimationFrame(pump);
+    }
+  }
+
+  bar.addEventListener('pointerdown', async e => {
+    if (e.button !== 0 || e.target.closest('button, select, option, input')) return;
+    e.preventDefault();
+    dragging = true;
+    bar.setPointerCapture(e.pointerId);
+    try { await api.hud_drag_begin(); } catch { dragging = false; }
+  });
+  bar.addEventListener('pointermove', () => {
+    if (dragging) requestAnimationFrame(pump);
+  });
+  const stop = () => {
+    if (!dragging) return;
+    dragging = false;
+    queued = false;
+    if (api && api.hud_drag_end) api.hud_drag_end().catch(() => {});
+  };
+  bar.addEventListener('pointerup', stop);
+  bar.addEventListener('pointercancel', stop);
+}
+
 window.addEventListener('pywebviewready', () => {
   api = window.pywebview.api;
+  bindHudDrag();
   $('book').onclick = () => api.companion_action('book');
   $('saved').onclick = () => api.companion_action('save');
   $('setup').onclick = () => api.companion_action('settings');
