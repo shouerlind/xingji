@@ -13,6 +13,7 @@ import uuid
 
 import advisor
 import ai_client
+import app_log
 import gap_log
 import guide_modules
 import hotkeys
@@ -104,6 +105,14 @@ def compare(previous, current):
     return changes
 
 
+_HWND_TOPMOST = -1
+_HWND_NOTOPMOST = -2
+_SWP_NOSIZE = 0x0001
+_SWP_NOMOVE = 0x0002
+_SWP_NOACTIVATE = 0x0010
+_SWP_ASYNCWINDOWPOS = 0x4000
+
+
 def _window_hwnd(window, title=''):
     if os.name != 'nt' or not window:
         return 0
@@ -120,15 +129,29 @@ def _window_hwnd(window, title=''):
     return 0
 
 
-def _set_window_opacity(window, alpha: float, title=''):
-    hwnd = _window_hwnd(window, title)
-    if not hwnd:
+def _set_window_opacity(hwnd: int, alpha: float):
+    if os.name != 'nt' or not hwnd:
         return False
     clamped = max(0.58, min(1.0, float(alpha)))
     user32 = ctypes.windll.user32
     style = user32.GetWindowLongW(hwnd, -20)
     user32.SetWindowLongW(hwnd, -20, style | 0x80000)
     return bool(user32.SetLayeredWindowAttributes(hwnd, 0, round(clamped * 255), 2))
+
+
+def _set_window_topmost(hwnd: int, enabled: bool):
+    """用异步 Win32 SetWindowPos 置顶，绕开 pywebview WinForms 跨线程设置 TopMost 引发的 GIL 死锁。"""
+    if os.name != 'nt' or not hwnd:
+        return False
+    user32 = ctypes.windll.user32
+    user32.SetWindowPos.argtypes = [
+        ctypes.c_void_p, ctypes.c_void_p,
+        ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_uint,
+    ]
+    user32.SetWindowPos.restype = ctypes.c_int
+    insert_after = ctypes.c_void_p(_HWND_TOPMOST if enabled else _HWND_NOTOPMOST)
+    flags = _SWP_NOMOVE | _SWP_NOSIZE | _SWP_NOACTIVATE | _SWP_ASYNCWINDOWPOS
+    return bool(user32.SetWindowPos(ctypes.c_void_p(hwnd), insert_after, 0, 0, 0, 0, flags))
 
 
 def _screen_size():
@@ -157,7 +180,10 @@ class Guide:
         self._plugins = guide_modules.Plugins()
         self._chosen = preferences.read("game.json", "")
         self._main = None
+        self._main_hwnd = 0
+        self._pinned = False
         self._companion = None
+        self._companion_hwnd = 0
         self._companion_visible = False
         self._companion_state = {}
         self._shots = {}
@@ -410,6 +436,10 @@ class Guide:
                 pass
         return self._hud_compact
 
+    def report_js_error(self, page, detail):
+        app_log.error(f'js:{page}', str(detail or '')[:800])
+        return True
+
     def hud_set_opacity(self, alpha):
         try:
             value = max(0.58, min(1.0, float(alpha)))
@@ -420,23 +450,37 @@ class Guide:
             preferences.save('hud_opacity.json', self._hud_opacity)
         except OSError:
             pass
-        window = self._companion
-        if window and not window.events.closing.is_set():
-            _set_window_opacity(window, self._hud_opacity, '行迹 · 随玩 HUD')
+        hwnd = self._companion_hwnd or _window_hwnd(self._companion, '行迹 · 随玩 HUD')
+        if hwnd:
+            self._companion_hwnd = hwnd
+            _set_window_opacity(hwnd, self._hud_opacity)
         return self._hud_opacity
 
     def close_companion(self):
+        app_log.info('hud', 'close_companion')
         window = self._companion
         if window and not window.events.closing.is_set() and not window.events.closed.is_set():
-            window.destroy()
+            from threading import Timer
+            def _destroy():
+                try:
+                    if not window.events.closing.is_set() and not window.events.closed.is_set():
+                        window.destroy()
+                except Exception:
+                    pass
+            Timer(0.05, _destroy).start()
+        return True
 
     def show_companion(self):
         import webview
+        app_log.info('hud', f'show_companion existing={bool(self._companion)} compact={self._hud_compact}')
         if self._companion:
             self._companion.restore()
             self._companion.show()
             self._companion_visible = True
-            _set_window_opacity(self._companion, self._hud_opacity, '行迹 · 随玩 HUD')
+            hwnd = self._companion_hwnd or _window_hwnd(self._companion, '行迹 · 随玩 HUD')
+            if hwnd:
+                self._companion_hwnd = hwnd
+                _set_window_opacity(hwnd, self._hud_opacity)
             return
         w, h = (364, 240) if self._hud_compact else (416, 624)
         sw, _ = _screen_size()
@@ -448,14 +492,17 @@ class Guide:
             text_select=True, background_color='#0b1115',
         )
         self._companion = window
+        self._companion_hwnd = 0
         self._companion_visible = True
 
         def on_loaded():
-            _set_window_opacity(window, self._hud_opacity, '行迹 · 随玩 HUD')
+            self._companion_hwnd = _window_hwnd(window, '行迹 · 随玩 HUD')
+            _set_window_opacity(self._companion_hwnd, self._hud_opacity)
 
         def closed():
             if self._companion is window:
                 self._companion = None
+                self._companion_hwnd = 0
                 self._companion_visible = False
                 main = self._main
                 if main and not main.events.closing.is_set():
@@ -496,7 +543,10 @@ class Guide:
             window.restore()
             window.show()
             self._companion_visible = True
-            _set_window_opacity(window, self._hud_opacity, '行迹 · 随玩 HUD')
+            hwnd = self._companion_hwnd or _window_hwnd(window, '行迹 · 随玩 HUD')
+            if hwnd:
+                self._companion_hwnd = hwnd
+                _set_window_opacity(hwnd, self._hud_opacity)
             if window.events.loaded.is_set():
                 self._pending_shot = None
                 window.run_js('attachShot(' + json.dumps(shot) + ')')
@@ -642,9 +692,16 @@ class Guide:
         return str(path)
 
     def pin(self, enabled):
-        import webview
-        webview.windows[0].on_top = bool(enabled)
-        return webview.windows[0].on_top
+        flag = bool(enabled)
+        hwnd = self._main_hwnd or _window_hwnd(self._main, '行迹 · 实时攻略')
+        if hwnd:
+            self._main_hwnd = hwnd
+            if _set_window_topmost(hwnd, flag):
+                self._pinned = flag
+                app_log.info('window', f'pin={flag}')
+                return self._pinned
+        app_log.warn('window', f'pin fallback hwnd={hwnd} target={flag}')
+        return self._pinned
 
 
 def page_html(page='guide'):
@@ -658,6 +715,8 @@ def page_html(page='guide'):
 
 def main():
     import webview
+    app_log.install_hooks()
+    app_log.info('app', 'startup')
     html = page_html()
     guide = Guide()
     window = webview.create_window('行迹 · 实时攻略', html=html, js_api=guide,
@@ -665,8 +724,16 @@ def main():
                                    text_select=True, background_color='#0b1115')
     guide._main = window
     guide._hotkey_bindings = guide._hotkeys.start()
+    app_log.info('hotkeys', f'bindings={guide._hotkey_bindings}')
+
+    def on_main_loaded():
+        guide._main_hwnd = _window_hwnd(window, '行迹 · 实时攻略')
+        app_log.info('app', f'main_loaded hwnd={guide._main_hwnd}')
+
+    window.events.loaded += on_main_loaded
     window.events.closed += guide._close_windows
     webview.start(gui='edgechromium')
+    app_log.info('app', 'exit')
 
 
 if __name__ == '__main__':

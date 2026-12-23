@@ -151,3 +151,16 @@ class AiSettingsTest(unittest.TestCase):
         user_msg = [m for m in body['messages'] if m['role'] == 'user'][0]
         self.assertEqual(user_msg['content'][1]['type'], 'image_url')
         self.assertEqual(user_msg['content'][1]['image_url']['url'], 'data:image/jpeg;base64,BBBB')
+
+    def test_pin_uses_async_win32_topmost_and_logs_redacted(self):
+        self.guide._main_hwnd = 12345
+        with patch.object(app, '_set_window_topmost', return_value=True) as mock_top:
+            self.assertTrue(self.guide.pin(True))
+            self.assertFalse(self.guide.pin(False))
+        self.assertEqual(mock_top.call_args_list[0].args, (12345, True))
+        self.assertEqual(mock_top.call_args_list[1].args, (12345, False))
+        self.guide.report_js_error('guide', 'Bearer secret_token_123 failed')
+        log_text = (preferences.ROOT / 'app.log').read_text(encoding='utf-8')
+        self.assertIn('pin=True', log_text)
+        self.assertNotIn('secret_token_123', log_text)
+        self.assertIn('<REDACTED>', log_text)

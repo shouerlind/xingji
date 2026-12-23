@@ -408,6 +408,12 @@ async function ask(question, { allowAutoShot = true } = {}) {
   }
 }
 
+window.addEventListener('error', e => {
+  if (api && api.report_js_error) api.report_js_error('hud', `${e.message} @ ${e.lineno}:${e.colno}`);
+});
+window.addEventListener('unhandledrejection', e => {
+  if (api && api.report_js_error) api.report_js_error('hud', String(e.reason || 'rejection'));
+});
 window.addEventListener('pywebviewready', () => {
   api = window.pywebview.api;
   $('book').onclick = () => api.companion_action('book');

@@ -859,6 +859,12 @@ function syncSpoilerBtn() {
   btn.textContent = spoilerGuard ? '防剧透:开' : '防剧透:关';
 }
 
+window.addEventListener('error', e => {
+  if (api && api.report_js_error) api.report_js_error('guide', `${e.message} @ ${e.lineno}:${e.colno}`);
+});
+window.addEventListener('unhandledrejection', e => {
+  if (api && api.report_js_error) api.report_js_error('guide', String(e.reason || 'rejection'));
+});
 window.addEventListener('pywebviewready', () => {
   api = window.pywebview.api;
   $('game').onchange = () => selectGame($('game').value);
